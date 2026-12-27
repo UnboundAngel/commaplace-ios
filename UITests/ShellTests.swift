@@ -11,7 +11,8 @@ final class ShellTests: XCTestCase {
     private let app = XCUIApplication()
 
     override func setUp() {
-        continueAfterFailure = false
+        // One run is slow, so a failure still leaves the pictures of everything after it.
+        continueAfterFailure = true
         app.launchEnvironment["SEED_JS"] = seed
     }
 
@@ -24,6 +25,7 @@ final class ShellTests: XCTestCase {
 
     private func openInbox(_ prefix: String) {
         app.launch()
+        shot(prefix + "-launch")
         let inbox = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'inbox'")).firstMatch
         let ok = inbox.waitForExistence(timeout: 60)
         sleep(2)
@@ -36,22 +38,49 @@ final class ShellTests: XCTestCase {
         XCTAssert(back, "No glass over the header")
     }
 
+    private func glass(_ act: String) -> XCUIElement { app.buttons.matching(identifier: "glass." + act).firstMatch }
+
+    /// Opens a drawer, pictures it, then taps a row or swipes it away.
+    private func drawer(_ source: XCUIElement, _ name: String, then row: String? = nil) {
+        source.tap()
+        let d = app.descendants(matching: .any).matching(identifier: "drawer").firstMatch
+        let ok = d.waitForExistence(timeout: 5)
+        sleep(1)
+        shot(name)
+        XCTAssert(ok, "No native drawer: " + name)
+        if let row { return app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", row)).firstMatch.tap() }
+        d.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.99)))
+        XCTAssert(d.waitForNonExistence(timeout: 5), "The drawer did not close: " + name)
+        sleep(1)
+    }
+
     func testGlass() {
         openInbox("glass")
         app.webViews.firstMatch.swipeDown(velocity: .slow)
         sleep(1)
         shot("glass-scrolled")
 
-        app.buttons["glass.chmore"].tap()
-        sleep(1)
-        shot("glass-menu")
-        XCTAssertFalse(app.buttons["glass.back"].exists, "Glass floats above an open menu")
-        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.2)).tap()
-        XCTAssert(app.buttons["glass.back"].waitForExistence(timeout: 5), "Glass did not return after the menu closed")
+        drawer(glass("chmore"), "glass-menu")
+        drawer(glass("target"), "glass-target")
 
-        app.webViews.textViews.firstMatch.tap()
-        sleep(2)
+        let field = app.descendants(matching: .any).matching(identifier: "glass.field").firstMatch
+        XCTAssert(field.waitForExistence(timeout: 5), "No native message box")
+        field.tap()
+        sleep(1)
         shot("glass-keyboard")
+        field.typeText("A swing under the oldest branch, wide enough for two")
+        sleep(1)
+        shot("glass-typed")
+        app.webViews.firstMatch.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
+        sleep(1)
+
+        let more = app.webViews.buttons.matching(NSPredicate(format: "label == 'More actions'")).allElementsBoundByIndex.last(where: { $0.isHittable })
+        drawer(more ?? app.webViews.firstMatch, "glass-idea", then: "Create thread")
+        XCTAssert(glass("thback").waitForExistence(timeout: 5), "No glass in the thread")
+        sleep(1)
+        shot("glass-thread")
+        glass("thback").tap()
+        sleep(1)
 
         app.buttons["glass.back"].tap()
         sleep(1)

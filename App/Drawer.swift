@@ -1,0 +1,180 @@
+import SwiftUI
+
+/// One part of the page's open drawer: head, label, note, quote, rows, chips or buttons.
+struct Block: Decodable, Equatable {
+    struct Row: Decodable, Equatable {
+        let id: Int
+        let tap, bad, off: Bool
+        let text, sub, value, end: String
+        let pics: [String]
+        let seg: [Step]
+        let tint: [Double]?
+    }
+    struct Step: Decodable, Equatable {
+        let id: Int
+        let text, label: String
+        let on: Bool
+    }
+    struct Chip: Decodable, Equatable {
+        let id: Int
+        let text: String
+        let pics: [String]
+        let on: Bool
+        let tint: [Double]?
+    }
+    let kind, text, sub: String
+    let back: Int
+    let pics: [String]
+    let rows: [Row]
+    let chips: [Chip]
+}
+
+/// The page's drawer in a system sheet. Taps go to the page's own buttons, which redraw or close it.
+struct Drawer: View {
+    @ObservedObject var page: Page
+    @State private var height: CGFloat = 320
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(Array(page.drawer.enumerated()), id: \.offset) { i, b in block(b, first: i == 0) }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 30)
+            .padding(.bottom, 10)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .presentationDetents(height > page.view.bounds.height * 0.75 ? [.medium, .large] : [.height(height)])
+        .presentationDragIndicator(.visible)
+        .accessibilityIdentifier("drawer")
+    }
+
+    @ViewBuilder private func block(_ b: Block, first: Bool) -> some View {
+        switch b.kind {
+        case "head": head(b)
+        case "label": Text(b.text).font(first ? Font.title3.bold() : Font.subheadline.weight(.semibold)).foregroundStyle(first ? .primary : .secondary)
+            .padding(.leading, 4).accessibilityAddTraits(.isHeader)
+        case "quote": Text(b.text).padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+        case "rows": rows(b.rows)
+        case "chips": chips(b.chips)
+        case "buttons": buttons(b.chips)
+        default: Text(b.text).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+        }
+    }
+
+    private func head(_ b: Block) -> some View {
+        HStack(spacing: 12) {
+            if b.back > 0 {
+                Button { page.tap(b.back) } label: { Image(systemName: "chevron.left").font(.headline).frame(width: 40, height: 40) }
+                    .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle).rim(Circle()).accessibilityLabel("Back")
+            }
+            if !b.pics.isEmpty { Pics(page: page, keys: b.pics, size: 40) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(b.text).font(.title3.bold()).lineLimit(2)
+                if !b.sub.isEmpty { Text(b.sub).font(.subheadline).foregroundStyle(.secondary) }
+            }
+        }
+    }
+
+    private func rows(_ list: [Block.Row]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(list.enumerated()), id: \.offset) { i, r in
+                if i > 0 { Divider().padding(.leading, r.pics.isEmpty ? 16 : 54) }
+                if r.tap { Button { page.tap(r.id) } label: { row(r) }.buttonStyle(RowStyle()).disabled(r.off) } else { row(r) }
+            }
+        }
+        .card()
+    }
+
+    private func row(_ r: Block.Row) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                if !r.pics.isEmpty { Pics(page: page, keys: r.pics) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.text).foregroundStyle(r.bad ? Color.red : Color.primary)
+                    if !r.sub.isEmpty { Text(r.sub).font(.footnote).foregroundStyle(.secondary) }
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                if !r.value.isEmpty { Text(r.value).font(.subheadline).foregroundStyle(.secondary) }
+                switch r.end {
+                case "check": Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.clay)
+                case "more": Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                case "on", "off": Toggle("", isOn: .constant(r.end == "on")).labelsHidden().tint(Color.clay).allowsHitTesting(false)
+                default: EmptyView()
+                }
+            }
+            if !r.seg.isEmpty { steps(r) }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .opacity(r.off ? 0.4 : 1)
+        .contentShape(.rect)
+        .accessibilityAddTraits(r.end == "check" ? .isSelected : [])
+    }
+
+    private func steps(_ r: Block.Row) -> some View {
+        HStack(spacing: 6) {
+            ForEach(r.seg, id: \.text) { s in
+                Button { page.tap(s.id) } label: {
+                    Text(s.text).fontWeight(.semibold).foregroundStyle(s.on ? Color.black : Color.primary)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(s.on ? (Color(r.tint) ?? Color.clay) : Color.white.opacity(0.1), in: .capsule)
+                        .rim(Capsule())
+                }
+                .buttonStyle(.plain).accessibilityLabel(s.label).accessibilityAddTraits(s.on ? .isSelected : [])
+            }
+        }
+        .animation(.smooth(duration: 0.2), value: r.seg)
+    }
+
+    private func chips(_ list: [Block.Chip]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: list.contains { !$0.pics.isEmpty } ? 76 : 100), spacing: 8)], spacing: 8) {
+            ForEach(Array(list.enumerated()), id: \.offset) { _, c in
+                Button { page.tap(c.id) } label: {
+                    VStack(spacing: 4) {
+                        if !c.pics.isEmpty { Pics(page: page, keys: c.pics, size: 22) }
+                        Text(c.text).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.vertical, c.pics.isEmpty ? 0 : 6)
+                    .background(Color.white.opacity(c.on ? 0.24 : 0.08), in: .rect(cornerRadius: 16))
+                    .rim(RoundedRectangle(cornerRadius: 16))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(c.on ? .isSelected : [])
+            }
+        }
+        .animation(.smooth(duration: 0.2), value: list)
+    }
+
+    private func buttons(_ list: [Block.Chip]) -> some View {
+        HStack(spacing: 10) {
+            ForEach(Array(list.enumerated()), id: \.offset) { _, c in
+                Button { page.tap(c.id) } label: {
+                    Text(c.text).font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 50).contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(Color(c.tint)).interactive(), in: .capsule)
+                .rim(Capsule())
+            }
+        }
+        .padding(.top, 4)
+    }
+}
+
+private struct RowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.background(Color.white.opacity(configuration.isPressed ? 0.1 : 0))
+    }
+}
+
+private extension View {
+    func card() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return background(Color.white.opacity(0.07), in: shape).clipShape(shape).rim(shape)
+    }
+}

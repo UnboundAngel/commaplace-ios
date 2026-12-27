@@ -1,6 +1,14 @@
 import SwiftUI
 import WebKit
 
+/// What bridge.js last saw on the page.
+struct PageState: Decodable {
+    var bars: [Bar] = []
+    var comp: Comp?
+    var sheet: [Block]?
+    var ready = false
+}
+
 @MainActor
 final class Page: NSObject, ObservableObject {
     struct Prefs: Equatable { var flat = false, contrast = false }
@@ -9,8 +17,21 @@ final class Page: NSObject, ObservableObject {
     /// The bridge runs apart from the page's own scripts, so the page cannot call into the shell.
     private static let world = WKContentWorld.defaultClient
 
-    @Published private(set) var bars: [Bar] = []
+    @Published private(set) var state = PageState()
+    /// The open drawer, kept while its sheet slides away.
+    @Published private(set) var drawer: [Block] = []
+    /// The glass the drawer grows out of, when one was just tapped.
+    @Published private(set) var source: String?
+    /// Swiped away here, while the page still has to close it.
+    @Published private(set) var closing = false
+    @Published private(set) var pics: [String: UIImage] = [:]
+    @Published private(set) var text = ""
     @Published private(set) var failed = false
+    @Published private(set) var painted = false
+    @Published var focus = false
+    private var seq = 0
+    private var tapped = (from: "", at: Date.distantPast)
+    private var opened = Date()
     var prefs = Prefs() { didSet { if prefs != oldValue { sendPrefs() } } }
 
     lazy var view: WKWebView = {
@@ -41,10 +62,54 @@ final class Page: NSObject, ObservableObject {
 
     func load() {
         failed = false
+        painted = false
+        opened = Date()
         view.load(URLRequest(url: Self.home))
     }
 
-    func tap(_ bar: Int, _ item: Int) { run("shell.tap(\(bar),\(item))") }
+    func tap(_ id: Int, from: String? = nil) {
+        if let from { tapped = (from, Date()) }
+        run("shell.tap(\(id))")
+    }
+
+    func typed(_ s: String) {
+        guard s != text, let json = try? JSONEncoder().encode(s) else { return }
+        text = s
+        seq += 1
+        run("shell.type(\(seq),\(String(decoding: json, as: UTF8.self)))")
+    }
+
+    func blur() { run("shell.blur()") }
+    func keyboard(_ height: CGFloat) { run("shell.lift(\(Int(height)))") }
+    func composerHeight(_ height: CGFloat) { run("shell.height(\(Int(height.rounded(.up))))") }
+
+    func closeDrawer() {
+        guard state.sheet != nil, !closing else { return }
+        closing = true
+        run("shell.close()")
+        // If the page kept its drawer, or opened the next one in the same moment, show it again.
+        Task {
+            try? await Task.sleep(for: .seconds(0.7))
+            closing = false
+        }
+    }
+
+    private func show(_ s: PageState) {
+        if let d = s.sheet {
+            if state.sheet == nil { source = tapped.at.timeIntervalSinceNow > -2 ? tapped.from : nil }
+            if d != drawer { drawer = d }
+        } else { closing = false }
+        // The page changed the text itself: a draft, a picked tag, or a sent message.
+        if let c = s.comp, c.id != state.comp?.id || c.seq == seq, c.text != text { text = c.text }
+        state = s
+        if s.ready { paint() }
+    }
+
+    private func paint() {
+        guard !painted else { return }
+        painted = true
+        NSLog("shell painted after %.1fs", Date().timeIntervalSince(opened))
+    }
 
     private func sendPrefs() {
         NSLog("shell prefs flat=%d contrast=%d", prefs.flat ? 1 : 0, prefs.contrast ? 1 : 0)
@@ -72,8 +137,14 @@ struct PageView: UIViewRepresentable {
 
 extension Page: WKScriptMessageHandler {
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-        guard let s = m.body as? String, let b = try? JSONDecoder().decode([Bar].self, from: Data(s.utf8)) else { return }
-        bars = b
+        struct Message: Decodable { let state: PageState?, pics: [String: Data]?, focus: Bool? }
+        guard let s = m.body as? String else { return }
+        do {
+            let m = try JSONDecoder().decode(Message.self, from: Data(s.utf8))
+            for (k, d) in m.pics ?? [:] { pics[k] = UIImage(data: d) }
+            if let f = m.focus, f != focus { focus = f }
+            if let s = m.state { show(s) }
+        } catch { NSLog("shell message failed: %@", "\(error)") }
     }
 }
 
@@ -90,8 +161,18 @@ extension Page: WKNavigationDelegate, WKUIDelegate {
         return nil
     }
 
-    func webView(_ v: WKWebView, didStartProvisionalNavigation n: WKNavigation!) { bars = [] }
-    func webView(_ v: WKWebView, didFinish n: WKNavigation!) { sendPrefs() }
+    func webView(_ v: WKWebView, didStartProvisionalNavigation n: WKNavigation!) {
+        seq = 0
+        show(PageState())
+    }
+    func webView(_ v: WKWebView, didFinish n: WKNavigation!) {
+        sendPrefs()
+        // A page the bridge cannot read still has to come out from behind the launch view.
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            paint()
+        }
+    }
     func webView(_ v: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
         NSLog("shell load failed: %@", e.localizedDescription)
         if (e as NSError).code != NSURLErrorCancelled { failed = true }
