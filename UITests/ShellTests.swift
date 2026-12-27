@@ -24,7 +24,7 @@ final class ShellTests: XCTestCase {
 
     private func openInbox(_ prefix: String) {
         app.launch()
-        let inbox = app.webViews.staticTexts["inbox"].firstMatch
+        let inbox = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'inbox'")).firstMatch
         let ok = inbox.waitForExistence(timeout: 60)
         sleep(2)
         shot(prefix + "-list")
