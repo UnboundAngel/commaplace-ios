@@ -26,6 +26,7 @@ struct Block: Decodable, Equatable {
     let back: Int
     let id, max: Int?
     let top, count: String?
+    let pair: [String]?
     let pics: [String]
     let rows: [Row]
     let chips: [Chip]
@@ -117,10 +118,21 @@ struct Drawer: View {
             }
             Button { if let id = b.id { page.tap(id) } } label: {
                 VStack(spacing: 6) {
-                    Group {
-                        if let art = b.pics.first.flatMap({ page.pics[$0] }) { Image(uiImage: art).resizable().scaledToFit() } else { Color.clear }
+                    VStack(spacing: 6) {
+                        if let pair = b.pair {
+                            HStack(alignment: .top, spacing: 0) {
+                                ForEach(Array(pair.enumerated()), id: \.offset) { i, title in
+                                    VStack(spacing: 4) {
+                                        drawing(b.pics.dropFirst(i + 1).first, 12 / 13).frame(width: 56)
+                                        Text(title).font(.footnote.weight(.medium)).lineLimit(4)
+                                    }
+                                    .padding(.horizontal, 6).frame(maxWidth: .infinity)
+                                }
+                            }
+                        }
+                        drawing(b.pics.first, b.pair == nil ? 24 / 13 : 89 / 29)
                     }
-                    .aspectRatio(24 / 13, contentMode: .fit).frame(maxWidth: 300).padding(.bottom, 8)
+                    .frame(maxWidth: b.pair == nil ? 300 : 400).padding(.bottom, 8)
                     if let top = b.top, !top.isEmpty { Text(top).font(.subheadline).foregroundStyle(.secondary) }
                     if !b.text.isEmpty { Text(b.text).font(.title3.weight(.semibold)) }
                     if !b.sub.isEmpty { Text(b.sub).font(.subheadline).foregroundStyle(.secondary) }
@@ -132,6 +144,13 @@ struct Drawer: View {
             .transition(.opacity)
         }
         .animation(.smooth(duration: 0.25), value: b)
+    }
+
+    private func drawing(_ key: String?, _ ratio: CGFloat) -> some View {
+        Group {
+            if let art = key.flatMap({ page.pics[$0] }) { Image(uiImage: art).resizable().scaledToFit() } else { Color.clear }
+        }
+        .aspectRatio(ratio, contentMode: .fit)
     }
 
     private func arrow(_ c: Block.Chip, _ symbol: String, _ label: String) -> some View {

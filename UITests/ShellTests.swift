@@ -85,7 +85,8 @@ final class ShellTests: XCTestCase {
         field.typeText("A swing under the oldest branch, wide enough for two")
         sleep(1)
         shot("glass-typed")
-        app.webViews.firstMatch.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
+        // The left margin is empty; further in, the tap can land on a score card and open its drawer.
+        app.webViews.firstMatch.coordinate(withNormalizedOffset: .init(dx: 0.08, dy: 0.4)).tap()
         sleep(1)
 
         let more = app.webViews.buttons.matching(NSPredicate(format: "label == 'More actions'")).allElementsBoundByIndex.last(where: {

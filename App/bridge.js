@@ -220,9 +220,11 @@ globalThis.shell = (() => {
         if (!card) { if (!read(n, out)) return null; continue; }
         const face = card.querySelector('.sgf.on>.sgw'), svg = face?.querySelector('svg'), foot = card.querySelector(':scope>.sgz');
         if (!svg || !foot) return null;
-        const line = [...face.querySelector('span').children], at = line.findIndex(x => x.matches('strong'));
+        const line = [...face.querySelector(':scope>span:last-child').children], at = line.findIndex(x => x.matches('strong'));
+        // A merge that names its two ideas is three drawings: the joining one first, then a bulb for each name.
+        const two = face.querySelector('.sgmg'), pics = two ? [two.querySelector('.sg-join'), ...two.querySelectorAll('.sg-one')] : [svg];
         add('sugg', {
-          id: ref(face), pics: [art(svg)], top: words(line[0]), text: words(line[at]), sub: words(line[at < 0 ? 1 : at + 1]),
+          id: ref(face), pics: pics.map(art), pair: two ? [...two.querySelectorAll('em')].map(words) : null, top: words(line[0]), text: words(line[at]), sub: words(line[at < 0 ? 1 : at + 1]),
           count: words(card.querySelector('.sgn span')), chips: [...card.querySelectorAll('.sgn button')].map(b => ({ ...chip(b), pics: [], on: !b.disabled })),
         });
         if (!read(foot, out)) return null;
