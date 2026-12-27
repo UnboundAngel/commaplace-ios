@@ -102,13 +102,15 @@ final class Page: NSObject, ObservableObject {
         // The page changed the text itself: a draft, a picked tag, or a sent message.
         if let c = s.comp, c.id != state.comp?.id || c.seq == seq, c.text != text { text = c.text }
         state = s
-        if s.ready { paint() }
+        if s.ready { paint("page") }
     }
 
-    private func paint() {
+    private func clock(_ what: String) { NSLog("shell %@ after %.1fs", what, Date().timeIntervalSince(opened)) }
+
+    private func paint(_ by: String) {
         guard !painted else { return }
         painted = true
-        NSLog("shell painted after %.1fs", Date().timeIntervalSince(opened))
+        clock("painted by " + by)
     }
 
     private func sendPrefs() {
@@ -165,12 +167,14 @@ extension Page: WKNavigationDelegate, WKUIDelegate {
         seq = 0
         show(PageState())
     }
+    func webView(_ v: WKWebView, didCommit n: WKNavigation!) { clock("first bytes") }
     func webView(_ v: WKWebView, didFinish n: WKNavigation!) {
+        clock("loaded")
         sendPrefs()
         // A page the bridge cannot read still has to come out from behind the launch view.
         Task {
             try? await Task.sleep(for: .seconds(4))
-            paint()
+            paint("fallback")
         }
     }
     func webView(_ v: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {

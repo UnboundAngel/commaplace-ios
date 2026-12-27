@@ -26,9 +26,12 @@ final class ShellTests: XCTestCase {
     private func openInbox(_ prefix: String) {
         app.launch()
         shot(prefix + "-launch")
+        // The web view is in the tree behind the launch view, and a tap before it lifts lands on a list still moving.
+        let launch = app.descendants(matching: .any).matching(identifier: "launch").firstMatch
+        XCTAssert(launch.waitForNonExistence(timeout: 120), "The launch view never lifted")
         let inbox = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'inbox'")).firstMatch
         let ok = inbox.waitForExistence(timeout: 60)
-        sleep(2)
+        sleep(4)
         shot(prefix + "-list")
         XCTAssert(ok, "The channel list never appeared")
         inbox.tap()
