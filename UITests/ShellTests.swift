@@ -51,7 +51,12 @@ final class ShellTests: XCTestCase {
         sleep(1)
         shot(name)
         XCTAssert(ok, "No native drawer: " + name)
-        if let row { return app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", row)).firstMatch.tap() }
+        if let row {
+            // A long drawer only holds what is on screen.
+            let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", row)).firstMatch
+            for _ in 0..<4 where !item.isHittable { d.swipeUp() }
+            return item.tap()
+        }
         d.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.99)))
         XCTAssert(d.waitForNonExistence(timeout: 5), "The drawer did not close: " + name)
         sleep(1)
@@ -77,7 +82,10 @@ final class ShellTests: XCTestCase {
         app.webViews.firstMatch.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
         sleep(1)
 
-        let more = app.webViews.buttons.matching(NSPredicate(format: "label == 'More actions'")).allElementsBoundByIndex.last(where: { $0.isHittable })
+        let more = app.webViews.buttons.matching(NSPredicate(format: "label == 'More actions'")).allElementsBoundByIndex.last(where: {
+            // One under the header or the message box takes the tap for something else.
+            $0.isHittable && (0.25...0.65).contains($0.frame.midY / app.frame.height)
+        })
         drawer(more ?? app.webViews.firstMatch, "glass-idea", then: "Create thread")
         // Naming the thread is the page's own drawer, which has to clear the keyboard.
         let create = app.webViews.buttons.matching(NSPredicate(format: "label == 'Create Thread'")).firstMatch
