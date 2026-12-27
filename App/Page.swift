@@ -79,6 +79,11 @@ final class Page: NSObject, ObservableObject {
         run("shell.type(\(seq),\(String(decoding: json, as: UTF8.self)))")
     }
 
+    func write(_ id: Int, _ s: String) {
+        guard let json = try? JSONEncoder().encode(s) else { return }
+        run("shell.write(\(id),\(String(decoding: json, as: UTF8.self)))")
+    }
+
     func blur() { run("shell.blur()") }
     func keyboard(_ height: CGFloat) { run("shell.lift(\(Int(height)))") }
     func under(_ height: CGFloat) { run("shell.under(\(Int(height)))") }

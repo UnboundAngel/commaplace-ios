@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One part of the page's open drawer: head, label, note, quote, rows, chips or buttons.
+/// One part of the page's open drawer: head, label, note, quote, field, rows, chips or buttons.
 struct Block: Decodable, Equatable {
     struct Row: Decodable, Equatable {
         let id: Int
@@ -24,6 +24,7 @@ struct Block: Decodable, Equatable {
     }
     let kind, text, sub: String
     let back: Int
+    let id, max: Int?
     let pics: [String]
     let rows: [Row]
     let chips: [Chip]
@@ -53,8 +54,16 @@ struct Drawer: View {
     @ViewBuilder private func block(_ b: Block, first: Bool) -> some View {
         switch b.kind {
         case "head": head(b)
-        case "label": Text(b.text).font(first ? Font.title3.bold() : Font.subheadline.weight(.semibold)).foregroundStyle(first ? .primary : .secondary)
-            .padding(.leading, 4).accessibilityAddTraits(.isHeader)
+        case "label": HStack {
+            Text(b.text).font(first ? Font.title3.bold() : Font.subheadline.weight(.semibold)).foregroundStyle(first ? .primary : .secondary)
+                .accessibilityAddTraits(.isHeader)
+            if !b.sub.isEmpty {
+                Spacer(minLength: 8)
+                Text(b.sub).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 4)
+        case "field": Field(page: page, b: b)
         case "quote": Text(b.text).padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
         case "rows": rows(b.rows)
         case "chips": chips(b.chips)
@@ -73,6 +82,17 @@ struct Drawer: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(b.text).font(.title3.bold()).lineLimit(2)
                 if !b.sub.isEmpty { Text(b.sub).font(.subheadline).foregroundStyle(.secondary) }
+            }
+            // The head's own action, such as Submit.
+            if let c = b.chips.first {
+                Spacer(minLength: 8)
+                Button { page.tap(c.id) } label: {
+                    Text(c.text).font(.headline).foregroundStyle(c.on ? Color.white : Color.secondary)
+                        .padding(.horizontal, 16).frame(minHeight: 40).contentShape(.capsule)
+                }
+                .buttonStyle(.plain).disabled(!c.on)
+                .glassEffect(.regular.tint(c.on ? Color.clay : nil).interactive(), in: .capsule)
+                .rim(Capsule())
             }
         }
     }
@@ -163,6 +183,33 @@ struct Drawer: View {
             }
         }
         .padding(.top, 4)
+    }
+}
+
+/// Everything typed goes into the page's own hidden field, as the composer's does.
+private struct Field: View {
+    let page: Page
+    let b: Block
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField(b.sub, text: $text, axis: .vertical)
+            .lineLimit(3...6)
+            .tint(Color.clay)
+            .focused($focused)
+            .padding(14)
+            .card()
+            .accessibilityIdentifier("drawer.field")
+            .onChange(of: text) {
+                if let m = b.max, m > 0, text.count > m { text = String(text.prefix(m)) } else if let id = b.id { page.write(id, text) }
+            }
+            .task {
+                text = b.text
+                // Focus asked for while the sheet is still rising is dropped.
+                try? await Task.sleep(for: .seconds(0.35))
+                focused = true
+            }
     }
 }
 

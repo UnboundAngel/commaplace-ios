@@ -4,7 +4,7 @@ globalThis.shell = (() => {
   const BARS = ['#chat .chd .back', '#chat .chd .dmtr', '#chat .dend', '#thr .chd .back', '#thr .chd .rth', '#thr .chd .dmtr', '#thr .dend', '#side .sname', '#side .snb', '#side .sq'];
   // Buttons not named here show the page's own icon.
   const SYMBOL = { back: 'chevron.left', thback: 'chevron.left', threads: 'bubble.left.and.bubble.right.fill', chmore: 'ellipsis', dmend: 'arrow.down', pins: 'pin.fill', sortmenu: 'arrow.up.arrow.down', seltoggle: 'checkmark.circle', menu: 'chevron.right', invite: 'square.and.arrow.up', compose: 'plus', ctag: 'number', dmplus: 'plus', cmore: 'chevron.right' };
-  const LOOSE = 'input,textarea,select,canvas,video,pre,table,.art,.artp,.jnh,[contenteditable]';
+  const LOOSE = 'input,textarea:not([data-native]),select,canvas,video,pre,table,.art,.artp,.jnh,[contenteditable]';
   const root = document.documentElement, $ = id => document.getElementById(id);
   const ids = new WeakMap(), els = new Map(), tints = new WeakMap(), pics = new Map(), last = new WeakMap();
   let live = new Set(), comp = null, drawer = null, dirty = true, refused = false, ready = 0;
@@ -24,6 +24,8 @@ globalThis.shell = (() => {
     .sh-flat #app .dt .chd :is(.back,.dmtr,.clav,.rth,.dth),.sh-flat .dend,.sh-flat .vwg{background:#1c1c1c;backdrop-filter:none;-webkit-backdrop-filter:none}
     :root.sh-hc{--mu:#d9d7cf;--fa:#b8b5ac;--dmr:1px solid #ffffff80}`;
   root.append(css);
+  // The page leaves the keyboard under its drawers to `under`.
+  root.dataset.shell = '';
 
   const post = m => webkit.messageHandlers.shell.postMessage(JSON.stringify(m));
   const ref = el => {
@@ -179,8 +181,12 @@ globalThis.shell = (() => {
       if (n.nodeType === 3 && n.data.trim()) return null;
       if (n.nodeType !== 1 || n.hidden) continue;
       const btns = [...n.querySelectorAll('button,a')], kids = [...n.children];
-      if (!words(n) && !btns.length && !n.querySelector('svg,img')) continue;
-      if (n.matches('.lbl') && !btns.length) add('label', { text: words(n) });
+      if (!words(n) && !btns.length && !n.matches('[data-native]') && !n.querySelector('svg,img')) continue;
+      if (n.matches('.lbl') && !btns.length) {
+        const end = n.matches('.lim') ? n.lastElementChild : null;
+        add('label', { text: words(end ? n.firstChild : n), sub: words(end) });
+      } else if (n.matches('[data-native]')) add('field', { id: ref(n), text: n.value, sub: n.placeholder, max: n.maxLength });
+      else if (n.matches('.aih') && btns.length === 1) add('head', { text: words(n.firstChild), chips: [{ ...chip(btns[0]), on: !btns[0].disabled }] });
       else if (n.matches('.hb,.shd')) {
         const back = btns.find(b => b.ariaLabel === 'Back'), av = n.querySelector('.av');
         if (btns.length > (back ? 1 : 0)) return null;
@@ -245,6 +251,17 @@ globalThis.shell = (() => {
   for (const t of ['blur', 'focusout']) addEventListener(t, e => { if (hushed) e.stopImmediatePropagation(); }, true);
   addEventListener('pointerup', e => { if (comp && !e.target.closest?.('.cmp,[data-keep]')) post({ focus: false }); }, true);
 
+  // A drawer's field is native too once the drawer is, so the page's own must not raise a second keyboard.
+  addEventListener('focusin', e => {
+    if (!e.target.matches?.('[data-native]')) return;
+    dirty = true;
+    if (!readDrawer()) return;
+    e.stopImmediatePropagation();
+    hushed = true;
+    e.target.blur();
+    hushed = false;
+  }, true);
+
   // The page makes room for the keyboard, and its messages slide with it.
   const lift = k => {
     const l = document.querySelector($('app')?.classList.contains('thr') ? '#tmsgs' : '#msgs');
@@ -273,6 +290,13 @@ globalThis.shell = (() => {
       comp.ta.value = text;
       comp.ta.setSelectionRange(text.length, text.length);
       comp.ta.dispatchEvent(new Event('input', { bubbles: true }));
+      wake();
+    },
+    write: (id, text) => {
+      const el = els.get(id)?.deref();
+      if (!el?.isConnected) return;
+      el.value = text;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
       wake();
     },
     blur: () => comp?.ta.dispatchEvent(new FocusEvent('blur')),
