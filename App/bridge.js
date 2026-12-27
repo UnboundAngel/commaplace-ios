@@ -19,7 +19,7 @@ globalThis.shell = (() => {
     .cbx:has(>.sh-c)::before,.cbx:has(>.sh-c)::after{bottom:calc(var(--sh-ch,46px) + 8px)!important}
     .sh-s #sheet,.sh-s #sheet *{opacity:0!important;pointer-events:none!important}
     :root:not(.sh-hc) #app>:is(#chat,#thr){top:0;--st:env(safe-area-inset-top,0px)}
-    :root:not(.sh-flat) #app .dt .chd::before{background:linear-gradient(#0d0d0d99,#0d0d0d33 60%,transparent)}
+    :root:not(.sh-flat) #app .dt .chd::before{background:linear-gradient(#0d0d0df5 calc(env(safe-area-inset-top,0px) - 16px),#0d0d0d80 calc(env(safe-area-inset-top,0px) + 20px),transparent)}
     :root:not(.sh-flat) #app .dt .cmp:has(.sh-c)::before{background:linear-gradient(transparent,#0d0d0d59)}
     .sh-flat #app .dt .chd :is(.back,.dmtr,.clav,.rth,.dth),.sh-flat .dend,.sh-flat .vwg{background:#1c1c1c;backdrop-filter:none;-webkit-backdrop-filter:none}
     :root.sh-hc{--mu:#d9d7cf;--fa:#b8b5ac;--dmr:1px solid #ffffff80}`;
@@ -54,8 +54,7 @@ globalThis.shell = (() => {
     const src = img ? img.src : svg ? svg.outerHTML : text, back = svg ? '' : box.backgroundColor, name = src + color + back;
     if (pics.has(name)) { last.set(el, pics.get(name)); return pics.get(name); }
     pics.set(name, '');
-    const c = board(96, 96), done = () => {
-      const key = 'p' + pics.size;
+    const key = 'p' + pics.size, c = board(96, 96), done = () => {
       pics.set(name, key);
       post({ pics: { [key]: c.canvas.toDataURL().split(',')[1] } });
       dirty = true;
@@ -278,6 +277,12 @@ globalThis.shell = (() => {
     },
     blur: () => comp?.ta.dispatchEvent(new FocusEvent('blur')),
     lift,
+    // A drawer with its own field rides above the keyboard. The composer is native and lifts itself.
+    under: h => {
+      const s = $('sheet'), on = h > 0 && s.classList.contains('on') && !root.classList.contains('sh-s');
+      s.style.paddingBottom = on ? h + 'px' : '';
+      if (on) scrollTo(0, 0);
+    },
     height: h => root.style.setProperty('--sh-ch', h + 'px'),
     close: () => {
       const s = $('sheet');

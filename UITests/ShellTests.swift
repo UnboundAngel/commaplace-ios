@@ -79,6 +79,13 @@ final class ShellTests: XCTestCase {
 
         let more = app.webViews.buttons.matching(NSPredicate(format: "label == 'More actions'")).allElementsBoundByIndex.last(where: { $0.isHittable })
         drawer(more ?? app.webViews.firstMatch, "glass-idea", then: "Create thread")
+        // Naming the thread is the page's own drawer, which has to clear the keyboard.
+        let create = app.webViews.buttons.matching(NSPredicate(format: "label == 'Create Thread'")).firstMatch
+        XCTAssert(create.waitForExistence(timeout: 5), "No drawer to name the thread")
+        sleep(1)
+        shot("glass-naming")
+        XCTAssert(create.isHittable, "The keyboard covers the drawer")
+        create.tap()
         XCTAssert(glass("thback").waitForExistence(timeout: 5), "No glass in the thread")
         sleep(1)
         shot("glass-thread")

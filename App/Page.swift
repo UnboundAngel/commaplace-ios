@@ -81,6 +81,7 @@ final class Page: NSObject, ObservableObject {
 
     func blur() { run("shell.blur()") }
     func keyboard(_ height: CGFloat) { run("shell.lift(\(Int(height)))") }
+    func under(_ height: CGFloat) { run("shell.under(\(Int(height)))") }
     func composerHeight(_ height: CGFloat) { run("shell.height(\(Int(height.rounded(.up))))") }
 
     func closeDrawer() {

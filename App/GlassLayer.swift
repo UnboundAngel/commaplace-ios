@@ -75,6 +75,10 @@ struct GlassLayer: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .animation(.smooth(duration: 0.3), value: page.state.bars.map(\.id))
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+            guard let f = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            page.under(max(0, page.view.bounds.height - f.minY))
+        }
         .sheet(isPresented: Binding(get: { page.state.sheet != nil && !page.closing }, set: { if !$0 { page.closeDrawer() } })) {
             Drawer(page: page).zoom(from: page.source, in: ns)
         }
