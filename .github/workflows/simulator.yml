@@ -7,8 +7,15 @@ concurrency:
   cancel-in-progress: true
 jobs:
   look:
+    name: ${{ matrix.look }}
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        look: [Glass, Flat, Contrast]
+    env:
+      LOOK: ${{ matrix.look }}
     steps:
       - uses: actions/checkout@v5
       - run: which xcodegen || brew install xcodegen
@@ -18,44 +25,41 @@ jobs:
           xcodebuild -version
           ID=$(xcrun simctl list devices available -j | jq -r '[.devices|to_entries|sort_by(.key)|reverse[]|select(.key|contains("iOS-26"))|.value[]|select(.name=="iPhone 17 Pro Max")][0].udid')
           echo "ID=$ID" >> "$GITHUB_ENV"
-          xcrun simctl bootstatus "$ID" -b
-          xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100
+          xcrun simctl boot "$ID"
           mkdir -p out
       - name: Build
         run: xcodebuild build-for-testing -project Commaplace.xcodeproj -scheme Commaplace -destination "id=$ID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO -quiet
       - name: Look
         run: |
+          xcrun simctl bootstatus "$ID" -b
+          xcrun simctl status_bar "$ID" override --time 9:41 --batteryState charged --batteryLevel 100
           look() {
-            xcodebuild test-without-building -project Commaplace.xcodeproj -scheme Commaplace -destination "id=$ID" -derivedDataPath dd -parallel-testing-enabled NO -only-testing:"UITests/ShellTests/$1" -resultBundlePath "out/$1.xcresult" 2>&1 | grep -E "error:|Test Case|\*\*" || true
+            xcodebuild test-without-building -project Commaplace.xcodeproj -scheme Commaplace -destination "id=$ID" -derivedDataPath dd -parallel-testing-enabled NO -only-testing:"UITests/ShellTests/test$1" -resultBundlePath "out/$1.xcresult" 2>&1 | grep -E "error:|Test Case|\*\*" || true
             xcrun xcresulttool export attachments --path "out/$1.xcresult" --output-path "out/$1" || true
           }
-          xcrun simctl io "$ID" recordVideo --codec h264 --force out/glass.mp4 & REC=$!
-          look testGlass
-          kill -INT $REC; wait $REC || true
-
-          xcrun simctl spawn "$ID" defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
-          look testFlat
-          xcrun simctl spawn "$ID" defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool false
-
-          xcrun simctl ui "$ID" increase_contrast enabled
-          look testContrast
-          xcrun simctl ui "$ID" increase_contrast disabled
-
-          # The simulator shares the Mac's network, so this cuts the site off for real.
-          printf '0.0.0.0 ideas.ruforge.app\n:: ideas.ruforge.app\n' | sudo tee -a /etc/hosts >/dev/null
-          sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder || true
-          curl -sS -m 5 -o /dev/null https://ideas.ruforge.app && echo "STILL ONLINE" || echo "site is cut off"
-          look testOffline
-
-          xcrun simctl spawn "$ID" log show --last 40m --style compact --predicate 'eventMessage BEGINSWITH "shell "' | tee out/shell.log
+          case $LOOK in
+          Flat) xcrun simctl spawn "$ID" defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true ;;
+          Contrast) xcrun simctl ui "$ID" increase_contrast enabled ;;
+          Glass) xcrun simctl io "$ID" recordVideo --codec h264 --force out/glass.mp4 & REC=$! ;;
+          esac
+          look "$LOOK"
+          if [ "$LOOK" = Glass ]; then
+            kill -INT $REC; wait $REC || true
+            # The simulator shares the Mac's network, so this cuts the site off for real.
+            printf '0.0.0.0 ideas.ruforge.app\n:: ideas.ruforge.app\n' | sudo tee -a /etc/hosts >/dev/null
+            sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder || true
+            curl -sS -m 5 -o /dev/null https://ideas.ruforge.app && echo "STILL ONLINE" || echo "site is cut off"
+            look Offline
+          fi
+          xcrun simctl spawn "$ID" log show --last 20m --style compact --predicate 'eventMessage BEGINSWITH "shell "' | tee out/shell.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: look
+          name: look-${{ matrix.look }}
           path: |
             out
             !out/*.xcresult
       - name: Fail if any test failed
         run: |
           for t in out/*.xcresult; do xcrun xcresulttool get test-results summary --path "$t" | jq -r '"\(.result) \(.testFailures|map(.failureText)|join("; "))"'; done | tee results
-          [ "$(grep -c '^Passed' results)" = 4 ]
+          test -s results && ! grep -v '^Passed' results
