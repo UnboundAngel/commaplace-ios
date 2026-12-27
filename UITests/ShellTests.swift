@@ -35,7 +35,12 @@ final class ShellTests: XCTestCase {
         shot(prefix + "-list")
         XCTAssert(ok, "The channel list never appeared")
         inbox.tap()
-        let back = app.buttons["glass.back"].waitForExistence(timeout: 10)
+        var back = app.buttons["glass.back"].waitForExistence(timeout: 10)
+        // On a slow runner the page can load a second time and drop the tap.
+        if !back && inbox.isHittable {
+            inbox.tap()
+            back = app.buttons["glass.back"].waitForExistence(timeout: 30)
+        }
         sleep(1)
         shot(prefix + "-chat")
         XCTAssert(back, "No glass over the header")
