@@ -13,9 +13,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        look: [Glass, Flat, Contrast]
+        # A push checks the normal look only; running it by hand adds the settings, offline and the recording.
+        look: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["Glass","Flat","Contrast"]' || '["Glass"]') }}
     env:
       LOOK: ${{ matrix.look }}
+      FULL: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v5
       - run: which xcodegen || brew install xcodegen
@@ -40,10 +42,10 @@ jobs:
           case $LOOK in
           Flat) xcrun simctl spawn "$ID" defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true ;;
           Contrast) xcrun simctl ui "$ID" increase_contrast enabled ;;
-          Glass) xcrun simctl io "$ID" recordVideo --codec h264 --force out/glass.mp4 & REC=$! ;;
+          Glass) if $FULL; then xcrun simctl io "$ID" recordVideo --codec h264 --force out/glass.mp4 & REC=$!; fi ;;
           esac
           look "$LOOK"
-          if [ "$LOOK" = Glass ]; then
+          if [ "$LOOK" = Glass ] && $FULL; then
             kill -INT $REC; wait $REC || true
             # The simulator shares the Mac's network, so this cuts the site off for real.
             printf '0.0.0.0 ideas.ruforge.app\n:: ideas.ruforge.app\n' | sudo tee -a /etc/hosts >/dev/null
