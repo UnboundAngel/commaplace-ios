@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One part of the page's open drawer: head, label, note, quote, field, rows, chips or buttons.
+/// One part of the page's open drawer: head, label, note, quote, field, rows, chips, buttons, link or suggestion.
 struct Block: Decodable, Equatable {
     struct Row: Decodable, Equatable {
         let id: Int
@@ -25,6 +25,7 @@ struct Block: Decodable, Equatable {
     let kind, text, sub: String
     let back: Int
     let id, max: Int?
+    let top, count: String?
     let pics: [String]
     let rows: [Row]
     let chips: [Chip]
@@ -68,6 +69,13 @@ struct Drawer: View {
         case "rows": rows(b.rows)
         case "chips": chips(b.chips)
         case "buttons": buttons(b.chips)
+        case "sugg": sugg(b)
+        case "link": ForEach(Array(b.chips.enumerated()), id: \.offset) { _, c in
+            Button { page.tap(c.id) } label: {
+                Text(c.text).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
         default: Text(b.text).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
         }
     }
@@ -95,6 +103,40 @@ struct Drawer: View {
                 .rim(Capsule())
             }
         }
+    }
+
+    /// One suggestion at a time: the arrows, the drawing of the change and at most three lines, which lead to its message.
+    private func sugg(_ b: Block) -> some View {
+        VStack(spacing: 10) {
+            if b.chips.count == 2 {
+                HStack(spacing: 6) {
+                    arrow(b.chips[0], "chevron.left", "Previous suggestion")
+                    Text(b.count ?? "").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                    arrow(b.chips[1], "chevron.right", "Next suggestion")
+                }
+            }
+            Button { if let id = b.id { page.tap(id) } } label: {
+                VStack(spacing: 6) {
+                    Group {
+                        if let art = b.pics.first.flatMap({ page.pics[$0] }) { Image(uiImage: art).resizable().scaledToFit() } else { Color.clear }
+                    }
+                    .aspectRatio(24 / 13, contentMode: .fit).frame(maxWidth: 300).padding(.bottom, 8)
+                    if let top = b.top, !top.isEmpty { Text(top).font(.subheadline).foregroundStyle(.secondary) }
+                    if !b.text.isEmpty { Text(b.text).font(.title3.weight(.semibold)) }
+                    if !b.sub.isEmpty { Text(b.sub).font(.subheadline).foregroundStyle(.secondary) }
+                }
+                .multilineTextAlignment(.center).frame(maxWidth: .infinity).contentShape(.rect)
+            }
+            .buttonStyle(.plain).allowsHitTesting(b.id != nil)
+            .id(b.pics.joined() + b.text)
+            .transition(.opacity)
+        }
+        .animation(.smooth(duration: 0.25), value: b)
+    }
+
+    private func arrow(_ c: Block.Chip, _ symbol: String, _ label: String) -> some View {
+        Button { page.tap(c.id) } label: { Image(systemName: symbol).font(.headline).frame(width: 44, height: 40).contentShape(.rect) }
+            .buttonStyle(.plain).disabled(!c.on).opacity(c.on ? 1 : 0.25).accessibilityLabel(label)
     }
 
     private func rows(_ list: [Block.Row]) -> some View {

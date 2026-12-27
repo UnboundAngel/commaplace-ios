@@ -6,7 +6,8 @@ final class ShellTests: XCTestCase {
     localStorage['ideaVault.track']='off';
     localStorage['ideaVault.v1']=JSON.stringify({apps:['Treehouse','Lighthouse'],lastApp:'Treehouse',colors:{Treehouse:'#8fa86e',Lighthouse:'#6a9bcc'},xp:60,
      ideas:['Rope ladder that rolls up','Slide instead of stairs','Paint the door yellow','A bell by the entrance','Skylight over the bed','Hammock between the branches','Bird feeder outside the window','Pulley basket for snacks','Lantern on every step','Secret shelf behind the map','Weather vane shaped like a fox','Trapdoor with a soft close']
-      .map((t,n)=>({id:'demo'+n,t,app:n%3?'Treehouse':'Lighthouse',st:'open',imp:1+n%5,eff:1+n*2%5,hype:1+n*3%5,c:Date.now()-(14-n)*36e5,notes:[],steps:[],xr:1,xs:1}))});
+      .map((t,n)=>({id:'demo'+n,t,app:n%3?'Treehouse':'Lighthouse',st:'open',imp:1+n%5,eff:1+n*2%5,hype:1+n*3%5,c:Date.now()-(14-n)*36e5,notes:[],steps:[],xr:1,xs:1})),
+     dm:[{id:'sug',r:'a',t:'These two feel like one job.',c:Date.now(),sg:{do:'merge',a:'demo1',b:'demo2',t:'One way up'},more:[{id:'sug_1',sg:{do:'pin',a:'demo4'}}]}]});
     """
     private let app = XCUIApplication()
 
@@ -109,6 +110,10 @@ final class ShellTests: XCTestCase {
         sleep(1)
         shot("glass-back")
         XCTAssertFalse(app.buttons["glass.back"].exists, "Back did not leave the chat")
+        app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Claude'")).firstMatch.tap()
+        XCTAssert(glass("dmsugs").waitForExistence(timeout: 10), "No Suggestions button in the Claude chat")
+        sleep(1)
+        drawer(glass("dmsugs"), "glass-suggestions")
         // Lets the service worker finish storing the page for the offline run.
         sleep(8)
     }

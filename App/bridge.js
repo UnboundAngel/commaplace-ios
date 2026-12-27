@@ -157,6 +157,29 @@ globalThis.shell = (() => {
     return out;
   };
 
+  // A drawing takes its colours and widths from the page's stylesheet, so they are written onto the copy. The key is
+  // handed out at once and the picture follows, keeping its place in the drawer.
+  const art = svg => {
+    const name = 'art' + svg.outerHTML;
+    if (pics.has(name)) return pics.get(name);
+    const key = 'p' + (pics.size + 1), copy = svg.cloneNode(true), from = svg.querySelectorAll('*'), box = svg.viewBox.baseVal;
+    pics.set(name, key);
+    copy.querySelectorAll('*').forEach((n, i) => {
+      const s = getComputedStyle(from[i]);
+      for (const p of ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin']) n.setAttribute(p, s.getPropertyValue(p));
+    });
+    copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    copy.setAttribute('width', box.width * 3);
+    copy.setAttribute('height', box.height * 3);
+    const im = new Image(), c = board(box.width * 3, box.height * 3);
+    im.onload = () => {
+      c.drawImage(im, 0, 0);
+      post({ pics: { [key]: c.canvas.toDataURL().split(',')[1] } });
+    };
+    im.src = 'data:image/svg+xml,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+    return key;
+  };
+
   const mark = svg => svg && (svg.innerHTML.includes('M20 6 9 17') ? 'check' : svg.innerHTML.includes('m9 18 6-6') ? 'more' : '');
   const row = b => {
     const kids = [...b.children], lab = kids.find(k => k.matches('span:not(.av,.mini,.thi,.lv)'));
@@ -191,6 +214,24 @@ globalThis.shell = (() => {
         const back = btns.find(b => b.ariaLabel === 'Back'), av = n.querySelector('.av');
         if (btns.length > (back ? 1 : 0)) return null;
         add('head', { text: words(n.querySelector('b') || n), sub: words(n.querySelector('small')), back: back ? ref(back) : 0, pics: av ? [pic(av)].filter(Boolean) : [] });
+      } else if (n.matches('.sgt')) {
+        // One suggestion of the deck: its drawing and words, then whatever answers it.
+        const card = n.querySelector(':scope>.sgc');
+        if (!card) { if (!read(n, out)) return null; continue; }
+        const face = card.querySelector('.sgf.on>.sgw'), svg = face?.querySelector('svg'), foot = card.querySelector(':scope>.sgz');
+        if (!svg || !foot) return null;
+        const line = [...face.querySelector('span').children], at = line.findIndex(x => x.matches('strong'));
+        add('sugg', {
+          id: ref(face), pics: [art(svg)], top: words(line[0]), text: words(line[at]), sub: words(line[at < 0 ? 1 : at + 1]),
+          count: words(card.querySelector('.sgn span')), chips: [...card.querySelectorAll('.sgn button')].map(b => ({ ...chip(b), pics: [], on: !b.disabled })),
+        });
+        if (!read(foot, out)) return null;
+      } else if (n.matches('.sga,.sgq')) add('link', { chips: [{ ...chip(n), pics: [], text: [...n.children].map(words).filter(Boolean).join(' · ') || words(n) }] });
+      else if (n.matches('.empty') && n.closest('#sgp')) {
+        const btn = btns.length === 1 && btns[0], svg = n.querySelector('svg.art');
+        if (!svg) return null;
+        add('sugg', { pics: [art(svg)],sub: [...n.childNodes].filter(x => x.nodeType === 3).map(words).join(' ').trim() || words(n.querySelector('p')), chips: [] });
+        if (btn) add('link', { chips: [{ ...chip(btn), text: words(btn) }] });
       } else if (n.matches('.grp')) {
         for (const k of kids) {
           if (k.matches('.types,.tq')) {
@@ -206,15 +247,16 @@ globalThis.shell = (() => {
         }
       } else if (n.matches('.types,.seg4') && kids.every(k => k.matches('button,i'))) add('chips', { chips: btns.map(chip) });
       else if (n.matches('.quote') || n.matches('.note') && !btns.length) add(n.matches('.quote') ? 'quote' : 'note', { text: n.innerText.trim() });
-      else if (n.matches('.btns') && kids.every(k => k.matches('button') && !k.disabled)) add('buttons', { chips: btns.map(b => ({ ...chip(b), text: words(b), tint: b.matches('.pri') || b.style.background ? rgba(getComputedStyle(b).backgroundColor) : null })) });
-      else if (!n.matches('.holdm,.kp') || !read(n, out)) return null;
+      else if (n.matches('.btns,.sgb') && kids.every(k => k.matches('button') && !k.disabled)) add('buttons', { chips: btns.map(b => ({ ...chip(b), text: words(b), tint: b.matches('.pri') || b.style.background ? rgba(getComputedStyle(b).backgroundColor) : null })) });
+      else if (!n.matches('.holdm,.kp,.sgz,#sgp') || !read(n, out)) return null;
     }
     return out;
   };
   const readDrawer = () => {
     const s = $('sheet'), body = $('pbody'), on = !!body && s.classList.contains('on') && !s.classList.contains('at');
     if (!on) refused = false;
-    if (dirty) drawer = on && !refused && !body.querySelector(LOOSE) ? read(body) : null;
+    // The Suggestions sheet's drawings go across as pictures, so art does not send it back to the page.
+    if (dirty) drawer = on && !refused && ![...body.querySelectorAll(LOOSE)].some(e => !e.closest('#sgp')) ? read(body) : null;
     if (!drawer?.length) drawer = null;
     dirty = false;
     root.classList.toggle('sh-s', !!drawer);
