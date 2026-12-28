@@ -145,13 +145,14 @@ struct PageView: UIViewRepresentable {
 
 extension Page: WKScriptMessageHandler {
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-        struct Message: Decodable { let state: PageState?, pics: [String: Data]?, focus: Bool? }
+        struct Message: Decodable { let state: PageState?, pics: [String: Data]?, focus: Bool?, buzz: Double? }
         guard let s = m.body as? String else { return }
         do {
             let m = try JSONDecoder().decode(Message.self, from: Data(s.utf8))
             for (k, d) in m.pics ?? [:] { pics[k] = UIImage(data: d) }
             if let f = m.focus, f != focus { focus = f }
             if let s = m.state { show(s) }
+            if let ms = m.buzz { UIImpactFeedbackGenerator(style: ms >= 12 ? .medium : .light).impactOccurred() }
         } catch { NSLog("shell message failed: %@", "\(error)") }
     }
 }

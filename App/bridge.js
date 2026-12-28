@@ -306,6 +306,9 @@ globalThis.shell = (() => {
     hushed = false;
   }, true);
 
+  // The page's taps are played by the phone, so it skips its browser tricks. detail is the strength in ms.
+  addEventListener('buzz', e => { e.preventDefault(); post({ buzz: e.detail || 10 }); });
+
   // The page makes room for the keyboard, and its messages slide with it.
   const lift = k => {
     const l = document.querySelector($('app')?.classList.contains('thr') ? '#tmsgs' : '#msgs');
