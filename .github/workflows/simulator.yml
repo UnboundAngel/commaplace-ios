@@ -55,7 +55,7 @@ jobs:
             look Offline
           fi
           xcrun simctl spawn "$ID" log show --last 20m --style compact --predicate 'eventMessage BEGINSWITH "shell "' | tee out/shell.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: look-${{ matrix.look }}
