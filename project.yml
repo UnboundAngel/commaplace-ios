@@ -26,6 +26,8 @@ targets:
         UILaunchScreen:
           UIColorName: Base
           UIImageName: Mark
+        # HTTPS only, so no export-compliance question on each upload.
+        ITSAppUsesNonExemptEncryption: false
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Service workers, and so opening offline, only run in a web view for domains listed here.

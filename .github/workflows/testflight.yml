@@ -1,0 +1,31 @@
+name: TestFlight
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency:
+  group: testflight
+jobs:
+  upload:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: which xcodegen || brew install xcodegen
+      - run: xcodegen
+      # Signing waits for the export: signing the archive needs a registered device and makes a new certificate every run.
+      - name: Archive
+        run: xcodebuild archive -project Commaplace.xcodeproj -scheme Commaplace -destination "generic/platform=iOS" -archivePath app.xcarchive CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Sign and upload
+        env:
+          KEY: ${{ secrets.ASC_KEY_P8 }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/key.p8"
+          plutil -create xml1 export.plist
+          plutil -insert method -string app-store-connect export.plist
+          plutil -insert destination -string upload export.plist
+          plutil -insert teamID -string MT3JVC39FW export.plist
+          xcodebuild -exportArchive -archivePath app.xcarchive -exportPath export -exportOptionsPlist export.plist \
+            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/key.p8" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"

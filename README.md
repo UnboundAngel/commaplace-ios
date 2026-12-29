@@ -4,4 +4,6 @@ A thin native shell around [Commaplace](https://ideas.ruforge.app). The page fil
 
 There is no Mac behind this. Every push builds the app on a GitHub macOS runner, opens it in an iPhone simulator, and uploads screenshots and a recording as the `look-` artifacts.
 
+Running the `TestFlight` workflow by hand signs the app and uploads it to App Store Connect.
+
 `project.yml` is the project; `xcodegen` turns it into an Xcode one.
