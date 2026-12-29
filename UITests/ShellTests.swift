@@ -83,14 +83,26 @@ final class ShellTests: XCTestCase {
         sleep(1)
     }
 
+    /// Opens the menu that grows out of a glass button, pictures it and hands back one of its rows.
+    private func menu(_ label: String, _ row: String, _ name: String) -> XCUIElement? {
+        press(label)
+        let item = app.collectionViews.buttons[row]
+        let ok = item.waitForExistence(timeout: 5)
+        sleep(1)
+        shot(name)
+        XCTAssert(ok, "No native menu: " + name)
+        return ok ? item : nil
+    }
+
     func testGlass() {
         openInbox("glass")
         app.webViews.firstMatch.swipeDown(velocity: .slow)
         sleep(1)
         shot("glass-scrolled")
 
-        drawer(page("More"), "glass-menu")
-        drawer(page("Choose app"), "glass-target")
+        drawer(menu("More", "Sort and filter", "glass-menu"), "glass-sort")
+        menu("Choose app", "Treehouse", "glass-target")?.tap()
+        sleep(1)
 
         let field = app.webViews.textViews.allElementsBoundByIndex.first { $0.isHittable }
         XCTAssertNotNil(field, "No message box")

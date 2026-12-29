@@ -6,6 +6,8 @@ struct Item: Decodable, Equatable {
     let symbol, text, badge: String
     let pics: [String]
     let on: Bool
+    /// The rows of its drawer, when that is a short list: a tap then grows them out of the button as a menu.
+    let menu: [Block]?
 }
 
 /// One floating bar of the page's buttons, measured by bridge.js from the corner of its layer's marker.
@@ -100,25 +102,72 @@ struct GlassButton: View {
     var ink = Color.white
 
     var body: some View {
-        Button { page.tap(item.id) } label: {
-            HStack(spacing: 6) {
-                if item.symbol.isEmpty { Pics(page: page, keys: item.pics) } else {
-                    Image(systemName: item.symbol).font(.system(size: 18, weight: .semibold))
-                }
-                if !item.text.isEmpty { Text(item.text).font(.system(size: 15, weight: .semibold)).lineLimit(1).fixedSize() }
-            }
-            .foregroundStyle(ink)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { if item.on { Capsule().fill(.white.opacity(0.18)).padding(.vertical, 4) } }
-            .overlay(alignment: .topTrailing) {
-                if !item.badge.isEmpty {
-                    Text(item.badge).font(.caption2.bold()).foregroundStyle(.black).padding(.horizontal, 5)
-                        .frame(minWidth: 18, minHeight: 18).background(Color.clay, in: .capsule).offset(x: 3, y: -3)
-                }
-            }
-            .contentShape(.rect)
+        if let menu = item.menu, !menu.isEmpty {
+            Menu { MenuRows(page: page, blocks: menu) } label: { face }
+                // Top to bottom as the page lists them, also when the menu opens upwards.
+                .menuOrder(.fixed)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+        } else {
+            Button { page.tap(item.id) } label: { face }
+                .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+    }
+
+    private var face: some View {
+        HStack(spacing: 6) {
+            if item.symbol.isEmpty { Pics(page: page, keys: item.pics) } else {
+                Image(systemName: item.symbol).font(.system(size: 18, weight: .semibold))
+            }
+            if !item.text.isEmpty { Text(item.text).font(.system(size: 15, weight: .semibold)).lineLimit(1).fixedSize() }
+        }
+        .foregroundStyle(ink)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { if item.on { Capsule().fill(.white.opacity(0.18)).padding(.vertical, 4) } }
+        .overlay(alignment: .topTrailing) {
+            if !item.badge.isEmpty {
+                Text(item.badge).font(.caption2.bold()).foregroundStyle(.black).padding(.horizontal, 5)
+                    .frame(minWidth: 18, minHeight: 18).background(Color.clay, in: .capsule).offset(x: 3, y: -3)
+            }
+        }
+        .contentShape(.rect)
+    }
+}
+
+/// A drawer's rows as a system menu. A heading in the drawer heads the rows after it.
+private struct MenuRows: View {
+    @ObservedObject var page: Page
+    let blocks: [Block]
+
+    var body: some View {
+        ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
+            if b.kind == "rows" {
+                Section {
+                    ForEach(Array(b.rows.enumerated()), id: \.offset) { _, r in row(r) }
+                } header: {
+                    if i > 0, blocks[i - 1].kind == "label" { Text(blocks[i - 1].text) }
+                }
+            }
+        }
+    }
+
+    private func row(_ r: Block.Row) -> some View {
+        Group {
+            if r.end == "check" {
+                Toggle(isOn: Binding(get: { true }, set: { _ in page.tap(r.id) })) { face(r) }
+            } else {
+                Button(role: r.bad ? .destructive : nil) { page.tap(r.id) } label: { face(r) }
+            }
+        }
+        .disabled(r.off)
+    }
+
+    @ViewBuilder private func face(_ r: Block.Row) -> some View {
+        let sub = [r.sub, r.value].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+        Text(r.text)
+        if !sub.isEmpty { Text(sub) }
+        // The pictures are 96 pixels square, and a menu shows them at their own size.
+        if let i = r.pics.first.flatMap({ page.pics[$0]?.cgImage }) { Image(uiImage: UIImage(cgImage: i, scale: 4, orientation: .up)) }
     }
 }
 

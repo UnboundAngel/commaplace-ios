@@ -13,7 +13,7 @@ globalThis.shell = (() => {
   const ids = new WeakMap(), els = new Map(), pics = new Map(), last = new WeakMap();
   const markers = {}, hosted = new Set(), seqs = {};
   let live = new Set(), comps = {}, front = '', drawer = null, dirty = true, refused = false, ready = 0;
-  let next = 1, sent = '', until = 0, running = false, hushed = false, onGlass = false, tapped = -1e3, clicked = -1e3;
+  let next = 1, drawn = 0, sent = '', until = 0, running = false, hushed = false, onGlass = false, tapped = -1e3, clicked = -1e3;
 
   const css = document.createElement('style');
   css.textContent = `
@@ -67,6 +67,7 @@ globalThis.shell = (() => {
     pics.set(name, '');
     const key = 'p' + pics.size, c = board(96, 96), done = () => {
       pics.set(name, key);
+      drawn++;
       post({ pics: { [key]: c.canvas.toDataURL().split(',')[1] } });
       dirty = true;
       wake();
@@ -102,13 +103,33 @@ globalThis.shell = (() => {
     return '';
   };
 
+  // A button whose drawer is only a short list carries its rows in data-menu, for the shell to show as a menu growing out
+  // of the button. They are kept in the page, unseen, so that picking one taps a real row.
+  const menus = {};
+  const menu = b => {
+    const html = b.dataset.menu, act = b.dataset.act;
+    if (!html) return null;
+    let m = menus[act];
+    if (m?.html !== html) {
+      m?.box.remove();
+      const box = document.createElement('div');
+      box.style.cssText = 'position:fixed;left:-9999px;top:0;width:360px;visibility:hidden';
+      box.innerHTML = html;
+      root.append(box);
+      m = menus[act] = { html, box };
+    }
+    // Read again once more of its icons are drawn.
+    if (m.drawn !== drawn) { m.drawn = drawn; m.blocks = read(m.box); }
+    return m.blocks;
+  };
+
   const item = b => {
     const act = b.dataset.act || b.id, symbol = SYMBOL[act] || '';
     const app = act === 'target', faces = app ? [b] : [...b.querySelectorAll('.av,.mini')], icon = faces.length ? faces : [...b.querySelectorAll('svg')].slice(0, 1);
     const text = app ? '' : [...b.childNodes].filter(n => n.nodeType === 3 || n.matches?.('span:not(.av,.mini)')).map(words).join(' ').trim();
     const shown = symbol ? [] : icon.map(pic);
     if (!symbol && !(text && !icon.length) && !(shown.length && shown.every(Boolean))) return null;
-    return { id: ref(b), symbol, text, pics: shown, badge: b.querySelector('.badge')?.textContent || b.dataset.n || '', on: b.ariaPressed === 'true' || b.classList.contains('on') };
+    return { id: ref(b), symbol, text, pics: shown, badge: b.querySelector('.badge')?.textContent || b.dataset.n || '', on: b.ariaPressed === 'true' || b.classList.contains('on'), menu: menu(b) };
   };
 
   // The marker of a layer. The list's covers only its button, with room around it for the glass to swell, and scrolls along.
@@ -350,7 +371,8 @@ globalThis.shell = (() => {
   addEventListener('mousedown', e => { if (e.isTrusted && e.target.closest?.('.sh-c')) e.preventDefault(); }, true);
   addEventListener('click', e => {
     if (!e.isTrusted || !onGlass) return;
-    if (performance.now() - tapped < 400) { e.preventDefault(); e.stopImmediatePropagation(); } else clicked = performance.now();
+    // A button with a menu must not open its drawer as well.
+    if (performance.now() - tapped < 400 || e.target.closest('[data-menu]:not([data-menu=""])')) { e.preventDefault(); e.stopImmediatePropagation(); } else clicked = performance.now();
   }, true);
 
   // A drawer's field is native too once the drawer is, so the page's own must not raise a second keyboard.
@@ -389,7 +411,7 @@ globalThis.shell = (() => {
 
   addEventListener('DOMContentLoaded', () => {
     // Runs before the next paint, so a drawer never flashes in the page's own look first.
-    new MutationObserver(() => { dirty = true; scan(); wake(); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributeFilter: ['class', 'style', 'hidden', 'disabled', 'aria-disabled', 'aria-pressed', 'placeholder', 'data-n'] });
+    new MutationObserver(() => { dirty = true; scan(); wake(); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributeFilter: ['class', 'style', 'hidden', 'disabled', 'aria-disabled', 'aria-pressed', 'placeholder', 'data-n', 'data-menu'] });
     addEventListener('transitionend', () => { dirty = true; }, { capture: true, passive: true });
     for (const t of ['transitionrun', 'transitionend', 'animationend', 'pointerdown', 'pointerup', 'resize']) addEventListener(t, wake, { capture: true, passive: true });
     wake();
