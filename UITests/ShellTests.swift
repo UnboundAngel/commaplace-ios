@@ -36,21 +36,36 @@ final class ShellTests: XCTestCase {
         shot(prefix + "-list")
         XCTAssert(ok, "The channel list never appeared")
         inbox.tap()
-        var back = app.buttons["glass.back"].waitForExistence(timeout: 10)
+        var back = seen("Back", 10)
         // On a slow runner the page can load a second time and drop the tap.
         if !back && inbox.isHittable {
             inbox.tap()
-            back = app.buttons["glass.back"].waitForExistence(timeout: 30)
+            back = seen("Back", 30)
         }
         sleep(1)
         shot(prefix + "-chat")
-        XCTAssert(back, "No glass over the header")
+        XCTAssert(back, "The chat never opened")
     }
 
-    private func glass(_ act: String) -> XCUIElement { app.buttons.matching(identifier: "glass." + act).firstMatch }
+    /// The page's own button under the glass, which is what VoiceOver reads. The chat and the thread both have a Back.
+    private func page(_ label: String) -> XCUIElement? {
+        app.webViews.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.first { $0.isHittable }
+    }
+
+    private func seen(_ label: String, _ timeout: TimeInterval) -> Bool {
+        let end = Date() + timeout
+        while Date() < end { if page(label) != nil { return true }; usleep(300_000) }
+        return false
+    }
+
+    private func press(_ label: String) {
+        guard let b = page(label) else { return XCTFail("No button on the screen: " + label) }
+        b.tap()
+    }
 
     /// Opens a drawer, pictures it, then taps a row or swipes it away.
-    private func drawer(_ source: XCUIElement, _ name: String, then row: String? = nil) {
+    private func drawer(_ source: XCUIElement?, _ name: String, then row: String? = nil) {
+        guard let source else { return XCTFail("Nothing to open: " + name) }
         source.tap()
         let d = app.descendants(matching: .any).matching(identifier: "drawer").firstMatch
         let ok = d.waitForExistence(timeout: 5)
@@ -74,15 +89,15 @@ final class ShellTests: XCTestCase {
         sleep(1)
         shot("glass-scrolled")
 
-        drawer(glass("chmore"), "glass-menu")
-        drawer(glass("target"), "glass-target")
+        drawer(page("More"), "glass-menu")
+        drawer(page("Choose app"), "glass-target")
 
-        let field = app.descendants(matching: .any).matching(identifier: "glass.field").firstMatch
-        XCTAssert(field.waitForExistence(timeout: 5), "No native message box")
-        field.tap()
+        let field = app.webViews.textViews.allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(field, "No message box")
+        field?.tap()
         sleep(1)
         shot("glass-keyboard")
-        field.typeText("A swing under the oldest branch, wide enough for two")
+        app.typeText("A swing under the oldest branch, wide enough for two")
         sleep(1)
         shot("glass-typed")
         // The left margin is empty; further in, the tap can land on a score card and open its drawer.
@@ -101,20 +116,20 @@ final class ShellTests: XCTestCase {
         shot("glass-naming")
         XCTAssert(create.isHittable, "The keyboard covers the drawer")
         create.tap()
-        XCTAssert(glass("thback").waitForExistence(timeout: 5), "No glass in the thread")
+        XCTAssert(seen("Back", 5), "No header in the thread")
         sleep(1)
         shot("glass-thread")
-        glass("thback").tap()
+        press("Back")
         sleep(1)
 
-        app.buttons["glass.back"].tap()
+        press("Back")
         sleep(1)
         shot("glass-back")
-        XCTAssertFalse(app.buttons["glass.back"].exists, "Back did not leave the chat")
+        XCTAssertNil(page("Back"), "Back did not leave the chat")
         app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Claude'")).firstMatch.tap()
-        XCTAssert(glass("dmsugs").waitForExistence(timeout: 10), "No Suggestions button in the Claude chat")
+        XCTAssert(seen("Suggestions", 10), "No Suggestions button in the Claude chat")
         sleep(1)
-        drawer(glass("dmsugs"), "glass-suggestions")
+        drawer(page("Suggestions"), "glass-suggestions")
         // Lets the service worker finish storing the page for the offline run.
         sleep(8)
     }

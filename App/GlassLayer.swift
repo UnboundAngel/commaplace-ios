@@ -3,16 +3,19 @@ import SwiftUI
 /// One of the page's buttons. `id` names it to bridge.js, `pics` are the page's own icons.
 struct Item: Decodable, Equatable {
     let id: Int
-    let act, symbol, text, label, badge: String
+    let symbol, text, badge: String
     let pics: [String]
     let on: Bool
 }
 
-/// One floating bar of the page's buttons, measured by bridge.js in screen points.
+/// One floating bar of the page's buttons, measured by bridge.js from the corner of its layer's marker.
 struct Bar: Decodable, Identifiable, Equatable {
     let id: String
     let x, y, w, h: CGFloat
+    /// On the screen with nothing over it.
+    let live: Bool
     let items: [Item]
+    var frame: CGRect { CGRect(x: x, y: y, width: w, height: h) }
 }
 
 extension Color {
@@ -37,67 +40,67 @@ extension View {
     /// The outline the page draws on its own controls with Increase Contrast on.
     func rim(_ shape: some InsettableShape) -> some View { modifier(Rim(shape: shape)) }
 
-    /// Interactive glass that a drawer can grow out of.
     func glass(_ id: String, in ns: Namespace.ID, shape: some InsettableShape) -> some View {
-        glassEffect(.regular.interactive(), in: shape)
-            .glassEffectID(id, in: ns)
-            .rim(shape)
-            .matchedTransitionSource(id: "zoom." + id, in: ns)
-    }
-
-    @ViewBuilder func zoom(from id: String?, in ns: Namespace.ID) -> some View {
-        if let id { navigationTransition(.zoom(sourceID: "zoom." + id, in: ns)) } else { self }
+        glassEffect(.regular.interactive(), in: shape).glassEffectID(id, in: ns).rim(shape)
     }
 }
 
-/// Real Liquid Glass over the page's floating buttons and composer, and native sheets for its drawers. The system
-/// adapts the glass to the user's transparency and contrast settings.
+/// Native sheets for the page's drawers, over the whole page. Its floating glass is in the page's own layers.
 struct GlassLayer: View {
     @ObservedObject var page: Page
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+                guard let f = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+                page.under(max(0, page.view.bounds.height - f.minY))
+            }
+            .sheet(isPresented: Binding(get: { page.state.sheet != nil && !page.closing }, set: { if !$0 { page.closeDrawer() } })) {
+                Drawer(page: page)
+            }
+    }
+}
+
+/// Real Liquid Glass for one layer's floating buttons and composer. The system adapts it to the user's transparency and
+/// contrast settings.
+struct LayerGlass: View {
+    let page: Page
+    @ObservedObject var layer: Layer
     @Namespace private var ns
 
     var body: some View {
         // Less than the 6 points between Back and Threads, or the two would melt together.
         GlassEffectContainer(spacing: 4) {
             ZStack(alignment: .topLeading) {
-                ForEach(page.state.bars) { bar in
+                ForEach(layer.bars) { bar in
                     HStack(spacing: 0) {
-                        ForEach(Array(bar.items.enumerated()), id: \.offset) { _, item in
-                            GlassButton(page: page, item: item, from: bar.id)
-                        }
+                        ForEach(Array(bar.items.enumerated()), id: \.offset) { _, item in GlassButton(page: page, item: item) }
                     }
                     .padding(.horizontal, bar.items.count > 1 ? 4 : 0)
                     .frame(width: bar.w, height: bar.h)
-                    .glass(bar.id, in: ns, shape: Capsule())
-                    .position(x: bar.x + bar.w / 2, y: bar.y + bar.h / 2)
+                    // The list's button has the corners of the search field beside it. The rest are round.
+                    .glass(bar.id, in: ns, shape: RoundedRectangle(cornerRadius: layer.id == "side" ? 14 : bar.h / 2))
+                    .position(x: bar.frame.midX, y: bar.frame.midY)
                 }
-                if let c = page.state.comp { Composer(page: page, c: c, ns: ns).id(c.id) }
+                if let c = layer.comp { Composer(page: page, layer: layer, c: c, ns: ns) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .animation(.smooth(duration: 0.3), value: page.state.bars.map(\.id))
-        // The sliding page shows its own buttons, so the swap has to be a cut.
-        .opacity(page.state.moving ? 0 : 1)
-        .allowsHitTesting(!page.state.moving)
-        .transaction(value: page.state.moving) { $0.animation = nil; $0.disablesAnimations = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
-            guard let f = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            page.under(max(0, page.view.bounds.height - f.minY))
-        }
-        .sheet(isPresented: Binding(get: { page.state.sheet != nil && !page.closing }, set: { if !$0 { page.closeDrawer() } })) {
-            Drawer(page: page).zoom(from: page.source, in: ns)
-        }
+        .coordinateSpace(.named("layer"))
+        .ignoresSafeArea()
+        // Only the scroll button comes and goes while the layer is at rest.
+        .animation(.smooth(duration: 0.3), value: layer.bars.contains { $0.id == ".dend" })
     }
 }
 
 struct GlassButton: View {
     let page: Page
     let item: Item
-    let from: String
     var ink = Color.white
 
     var body: some View {
-        Button { page.tap(item.id, from: from) } label: {
+        Button { page.tap(item.id) } label: {
             HStack(spacing: 6) {
                 if item.symbol.isEmpty { Pics(page: page, keys: item.pics) } else {
                     Image(systemName: item.symbol).font(.system(size: 18, weight: .semibold))
@@ -116,8 +119,6 @@ struct GlassButton: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(item.label)
-        .accessibilityIdentifier("glass." + item.act)
     }
 }
 

@@ -1,24 +1,34 @@
 // Tells the shell what the page shows (floating buttons, composer, open drawer) so it can draw them natively, and
 // passes taps, typing and the device's settings back. Anything it does not recognise keeps the page's own look.
 globalThis.shell = (() => {
-  const BARS = ['#chat .chd .back', '#chat .chd .dmtr', '#chat .dend', '#thr .chd .back', '#thr .chd .rth', '#thr .chd .dmtr', '#thr .dend'];
+  // The page's sliding layers and the buttons on each. Each gets a marker, which WebKit backs with a real scroll view: the
+  // shell puts its glass in there, so the page's own swipes, slides and scrolling carry it.
+  const LAYERS = { side: ['.srow .sq'], chat: ['.chd .back', '.chd .dmtr', '.dend'], thr: ['.chd .back', '.chd .rth', '.chd .dmtr', '.dend'] };
+  // How the shell tells the markers apart. The same numbers are in Page.swift.
+  const WIDE = { side: 20011, chat: 20012, thr: 20013 };
   // Buttons not named here show the page's own icon.
-  const SYMBOL = { back: 'chevron.left', thback: 'chevron.left', threads: 'bubble.left.and.bubble.right.fill', chmore: 'ellipsis', dmend: 'arrow.down', pins: 'pin.fill', sortmenu: 'arrow.up.arrow.down', seltoggle: 'checkmark.circle', ctag: 'number', dmplus: 'plus', cmore: 'chevron.right' };
+  const SYMBOL = { back: 'chevron.left', thback: 'chevron.left', threads: 'bubble.left.and.bubble.right.fill', chmore: 'ellipsis', dmend: 'arrow.down', pins: 'pin.fill', sortmenu: 'arrow.up.arrow.down', compose: 'plus', seltoggle: 'checkmark.circle', ctag: 'number', dmplus: 'plus', cmore: 'chevron.right' };
   const LOOSE = 'input,textarea:not([data-native]),select,canvas,video,pre,table,.art,.artp,.jnh,[contenteditable]';
   const root = document.documentElement, $ = id => document.getElementById(id);
   const ids = new WeakMap(), els = new Map(), pics = new Map(), last = new WeakMap();
-  let live = new Set(), comp = null, drawer = null, dirty = true, refused = false, ready = 0;
-  let next = 1, seq = 0, sent = '', until = 0, running = false, hushed = false, moving = false, seen = { bars: [], comp: null };
+  const markers = {}, hosted = new Set(), seqs = {};
+  let live = new Set(), comps = {}, front = '', drawer = null, dirty = true, refused = false, ready = 0;
+  let next = 1, sent = '', until = 0, running = false, hushed = false, onGlass = false, tapped = -1e3, clicked = -1e3;
 
   const css = document.createElement('style');
   css.textContent = `
-    :root:not(.sh-m) .sh-n{background:none!important;border-color:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;-webkit-text-fill-color:transparent!important}
-    :root:not(.sh-m) .sh-n *,:root:not(.sh-m) .sh-n::after{opacity:0!important}
-    :root:not(.sh-m) .crow.sh-c{opacity:0!important}
-    .crow.sh-c{height:var(--sh-ch,46px)}
+    #side{position:relative}
+    .sh-l{position:absolute;inset:0;z-index:5;overflow:scroll;pointer-events:none}
+    .sh-l>i{display:block;height:1px}
+    .sh-n{background:none!important;border-color:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;-webkit-text-fill-color:transparent!important}
+    .sh-n *,.sh-n::after{opacity:0!important}
+    .crow.sh-c{opacity:0!important;height:var(--sh-ch,46px)}
     .cbx:has(>.tray.on) .crow.sh-c{margin-top:8px}
     .cbx:has(>.sh-c)::before,.cbx:has(>.sh-c)::after{bottom:calc(var(--sh-ch,46px) + 8px)!important}
     .sh-s #sheet,.sh-s #sheet *{opacity:0!important;pointer-events:none!important}
+    :root.sh-k #app{height:100%}
+    :root.sh-k #app>:is(#chat,#thr){padding-bottom:var(--kb)}
+    :root.sh-k #app .dt .cmp{bottom:var(--kb)}
     :root:not(.sh-hc) #app>:is(#chat,#thr){top:0;--st:env(safe-area-inset-top,0px)}
     :root:not(.sh-flat) #app .dt .chd::before{background:linear-gradient(#0d0d0df5 calc(env(safe-area-inset-top,0px) - 16px),#0d0d0d80 calc(env(safe-area-inset-top,0px) + 20px),transparent)}
     :root:not(.sh-flat) #app .dt .cmp:has(.sh-c)::before{background:linear-gradient(transparent,#0d0d0d59)}
@@ -34,9 +44,7 @@ globalThis.shell = (() => {
     return ids.get(el);
   };
   // Setting a class again counts as a change, which would wake the observer for ever.
-  const flag = (el, c, on) => {
-    if (el.classList.contains(c) !== on) { el.classList.toggle(c, on); el.ariaHidden = on ? 'true' : null; }
-  };
+  const flag = (el, c, on) => { if (el.classList.contains(c) !== on) el.classList.toggle(c, on); };
   const words = n => n?.textContent.replace(/\s+/g, ' ').trim() || '';
   const board = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
   const dot = board(1, 1);
@@ -100,51 +108,88 @@ globalThis.shell = (() => {
     const text = app ? '' : [...b.childNodes].filter(n => n.nodeType === 3 || n.matches?.('span:not(.av,.mini)')).map(words).join(' ').trim();
     const shown = symbol ? [] : icon.map(pic);
     if (!symbol && !(text && !icon.length) && !(shown.length && shown.every(Boolean))) return null;
-    return { id: ref(b), act, symbol, text, pics: shown, label: b.ariaLabel || text, badge: b.querySelector('.badge')?.textContent || b.dataset.n || '', on: b.ariaPressed === 'true' || b.classList.contains('on') };
+    return { id: ref(b), symbol, text, pics: shown, badge: b.querySelector('.badge')?.textContent || b.dataset.n || '', on: b.ariaPressed === 'true' || b.classList.contains('on') };
   };
 
-  // Anything drawn above an element, such as a sheet, hands it back to the page so it is covered properly.
-  const open = (el, r) => {
-    const clamp = (v, max) => Math.min(max - 1, Math.max(0, v));
-    if (!r.width || r.right < 1 || r.x > innerWidth - 1 || r.bottom < 1) return false;
-    const top = document.elementFromPoint(clamp(r.x + r.width / 2, innerWidth), clamp(r.y + r.height / 2, innerHeight));
-    return !!top && el.contains(top);
+  // The marker of a layer. The list's covers only its button, with room around it for the glass to swell, and scrolls along.
+  const marker = (id, on) => {
+    const plus = id === 'side' && on.querySelector(LAYERS.side[0]);
+    let m = markers[id];
+    if (!m?.isConnected) {
+      if (id === 'side' && !plus?.offsetWidth) return null;
+      m = markers[id] = document.createElement('div');
+      m.className = 'sh-l';
+      m.ariaHidden = 'true';
+      m.append(document.createElement('i'));
+      m.firstChild.style.width = WIDE[id] + 'px';
+      on.append(m);
+    }
+    if (plus?.offsetWidth) {
+      let x = -12, y = -12;
+      for (let e = plus; e && e !== on; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; }
+      const at = `inset:${y}px auto auto ${x}px;width:${plus.offsetWidth + 24}px;height:${plus.offsetHeight + 24}px`;
+      if (m.dataset.at !== at) { m.dataset.at = at; m.style.cssText = at; }
+    }
+    return m;
   };
 
-  const readBars = () => {
-    const out = [], seen = new Set();
-    for (const id of BARS) {
-      const el = document.querySelector(id), r = el?.getBoundingClientRect();
-      if (!r || !open(el, r)) continue;
+  // True when the glass can be touched. False when another layer or a sheet covers it, or it is off the screen: it stays
+  // glass there. Null when its own layer needs the spot, and the page gets it back.
+  const shown = (el, on) => {
+    const r = el.getBoundingClientRect();
+    if (!r.width || getComputedStyle(el).pointerEvents === 'none') return null;
+    const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return !!top && on.contains(top) && (el.contains(top) || null);
+  };
+  // Measured from the marker, so a layer on the move reads the same as one at rest.
+  const near = v => Math.round(v * 10) / 10;
+
+  const readBars = (id, on, o, seen) => {
+    const out = [];
+    for (const s of LAYERS[id]) {
+      const el = on.querySelector(s), live = el ? shown(el, on) : null;
+      if (live === null) continue;
       const items = (el.matches('button') ? [el] : [...el.querySelectorAll('button')].filter(b => b.offsetWidth)).map(item);
       if (!items.length || !items.every(Boolean)) continue;
+      const r = el.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
+      out.push({ id: s, x: near(r.x + (r.width - w) / 2 - o.x), y: near(r.y + (r.height - h) / 2 - o.y), w, h, live, items });
+      if (!hosted.has(id)) continue;
       seen.add(el);
-      out.push({ id, x: r.x, y: r.y, w: r.width, h: r.height, items });
       flag(el, 'sh-n', true);
     }
-    for (const el of live) if (!seen.has(el)) flag(el, 'sh-n', false);
-    live = seen;
     return out;
   };
 
-  const readComp = () => {
-    let out = null;
-    comp = null;
-    for (const f of document.querySelectorAll('.dt .cmp')) {
-      const crow = f.querySelector('.crow'), ta = crow?.querySelector('textarea'), send = crow?.querySelector('.send'), r = crow?.getBoundingClientRect();
-      const shut = f.classList.contains('col');
-      const list = s => [...crow.querySelectorAll(s)].filter(b => b.offsetParent && getComputedStyle(b).visibility !== 'hidden').map(item).filter(Boolean);
-      const go = ta && send && open(f, r) && item(send);
-      if (crow) flag(crow, 'sh-c', !!go);
-      if (!go) continue;
-      comp = { f, ta };
-      out = {
-        id: f.id, x: r.x, w: r.width, seq, text: ta.value, hint: ta.placeholder,
-        lead: list(shut ? '.more,#dtabs button' : '.tools button,#dtabs button'), inner: list('.dmp'), trail: list('.ci'),
-        send: go, go: send.classList.contains('go') && send.ariaDisabled !== 'true',
-      };
-      if (document.activeElement === ta) hand(ta);
+  const readComp = (id, on, o) => {
+    const f = on.matches('.dt') && on.querySelector('.cmp'), crow = f && f.querySelector('.crow');
+    const ta = crow?.querySelector('textarea'), send = crow?.querySelector('.send'), shut = f && f.classList.contains('col');
+    const list = s => [...crow.querySelectorAll(s)].filter(b => b.offsetParent && getComputedStyle(b).visibility !== 'hidden').map(item).filter(Boolean);
+    const live = ta && send ? shown(f, on) : null, go = live !== null && item(send);
+    if (crow) flag(crow, 'sh-c', !!go && hosted.has(id));
+    if (!go) return null;
+    if (hosted.has(id)) {
+      comps[id] = ta;
+      if (document.activeElement === ta) hand(id);
     }
+    const r = crow.getBoundingClientRect();
+    return {
+      x: near(r.x - o.x), w: crow.offsetWidth, live, seq: seqs[id] || 0, text: ta.value, hint: ta.placeholder,
+      lead: list(shut ? '.more,#dtabs button' : '.tools button,#dtabs button'), inner: list('.dmp'), trail: list('.ci'),
+      send: go, go: send.classList.contains('go') && send.ariaDisabled !== 'true',
+    };
+  };
+
+  const readLayers = () => {
+    const out = [], seen = new Set();
+    comps = {};
+    for (const id in LAYERS) {
+      const on = $(id), m = on && marker(id, on);
+      if (!m) continue;
+      const o = m.getBoundingClientRect();
+      out.push({ id, bars: readBars(id, on, o, seen), comp: id === 'side' ? null : readComp(id, on, o) });
+    }
+    for (const el of live) if (!seen.has(el)) flag(el, 'sh-n', false);
+    live = seen;
     return out;
   };
 
@@ -264,18 +309,11 @@ globalThis.shell = (() => {
     const on = $('app')?.classList.contains('chat') ? document.querySelector('#side .ch.on')?.dataset : null;
     return { app: document.querySelector('#rail .sel')?.dataset.a || '', act: on?.act || '', ch: on?.c || '' };
   };
-  // A page on its way in or out carries its own buttons: glass is placed from here a moment late and would trail behind.
   const scan = () => {
-    const was = moving, sheet = readDrawer();
-    moving = slides($('chat')) || slides($('thr'));
-    if (moving) {
-      if (!was) { root.classList.add('sh-m'); if (comp) post({ focus: false }); }
-    } else {
-      // The page's buttons stay until the glass is back.
-      if (was) setTimeout(() => { if (!moving) root.classList.remove('sh-m'); }, 50);
-      seen = { bars: readBars(), comp: readComp() };
-    }
-    const s = { state: { sheet, ...seen, moving, ready: ready === 2, place: place() } };
+    const app = $('app')?.classList, now = app?.contains('thr') ? 'thr' : app?.contains('chat') ? 'chat' : '';
+    // The keyboard goes with the chat it was typing in.
+    if (now !== front) { if (comps[front]) post({ focus: { id: front, on: false } }); front = now; }
+    const s = { state: { sheet: readDrawer(), layers: readLayers(), ready: ready === 2, place: place() } };
     if (!ready && $('side')?.childElementCount) {
       ready = 1;
       // Two frames later the page is really on the screen.
@@ -286,7 +324,7 @@ globalThis.shell = (() => {
   };
   const loop = () => {
     scan();
-    if (moving || performance.now() < until) requestAnimationFrame(loop); else running = false;
+    if (performance.now() < until) requestAnimationFrame(loop); else running = false;
   };
   const wake = () => {
     until = performance.now() + 600;
@@ -294,15 +332,26 @@ globalThis.shell = (() => {
   };
 
   // The page focuses its own field for replies, tags and the like. The native one takes over before the page reacts.
-  const hand = ta => {
+  const hand = id => {
     hushed = true;
-    ta.blur();
+    comps[id].blur();
     hushed = false;
-    post({ focus: true });
+    post({ focus: { id, on: true } });
   };
-  addEventListener('focusin', e => { if (comp && e.target === comp.ta) { e.stopImmediatePropagation(); hand(comp.ta); } }, true);
+  addEventListener('focusin', e => {
+    const id = Object.keys(comps).find(id => comps[id] === e.target);
+    if (id) { e.stopImmediatePropagation(); hand(id); }
+  }, true);
   for (const t of ['blur', 'focusout']) addEventListener(t, e => { if (hushed) e.stopImmediatePropagation(); }, true);
-  addEventListener('pointerup', e => { if (comp && !e.target.closest?.('.cmp,[data-keep]')) post({ focus: false }); }, true);
+  addEventListener('pointerup', e => { if (comps[front] && !e.target.closest?.('.cmp,[data-keep]')) post({ focus: { id: front, on: false } }); }, true);
+
+  // The page can feel a tap on the glass as well as the shell, and only the first of the two counts.
+  addEventListener('pointerdown', e => { onGlass = !!e.target.closest?.('.sh-n,.sh-c'); }, true);
+  addEventListener('mousedown', e => { if (e.isTrusted && e.target.closest?.('.sh-c')) e.preventDefault(); }, true);
+  addEventListener('click', e => {
+    if (!e.isTrusted || !onGlass) return;
+    if (performance.now() - tapped < 400) { e.preventDefault(); e.stopImmediatePropagation(); } else clicked = performance.now();
+  }, true);
 
   // A drawer's field is native too once the drawer is, so the page's own must not raise a second keyboard.
   addEventListener('focusin', e => {
@@ -317,7 +366,7 @@ globalThis.shell = (() => {
 
   // The page forgets a swipe when a second finger lands and leaves itself half way across, so the swipe is called off first.
   addEventListener('touchstart', e => {
-    if (moving && e.touches.length > 1) for (const id of ['chat', 'thr']) $(id)?.dispatchEvent(new Event('touchcancel'));
+    if (e.touches.length > 1) for (const id of ['chat', 'thr']) if (slides($(id))) $(id).dispatchEvent(new Event('touchcancel'));
   }, { capture: true, passive: true });
 
   // The page's taps are played by the phone, so it skips its browser tricks. detail is the strength in ms.
@@ -330,6 +379,8 @@ globalThis.shell = (() => {
     const h = l.clientHeight, t = l.scrollTop;
     root.style.setProperty('--kb', k + 'px');
     root.classList.toggle('kb', k > 0);
+    // The chat reaches down behind the keyboard, or it would cut the glass off while both are still rising.
+    root.classList.toggle('sh-k', k > 0);
     l.scrollTop = t + h - l.clientHeight;
     if (!matchMedia('(prefers-reduced-motion:reduce)').matches) l.animate([{ transform: `translateY(${l.scrollTop - t}px)` }, { transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.2,.8,.2,1)' });
   };
@@ -348,13 +399,20 @@ globalThis.shell = (() => {
       if (app && !app.matches('.sel')) app.click();
       if (p.act) requestAnimationFrame(() => find('#side .ch', d => d.act === p.act && (d.c || '') === p.ch)?.click());
     },
-    tap: id => { const el = els.get(id)?.deref(); if (el?.isConnected) el.click(); wake(); },
-    type: (n, text) => {
-      seq = n;
-      if (!comp) return;
-      comp.ta.value = text;
-      comp.ta.setSelectionRange(text.length, text.length);
-      comp.ta.dispatchEvent(new Event('input', { bubbles: true }));
+    // The shell's glass is in the layer, or has been lost and the page shows its own buttons again.
+    hosted: (id, on) => { on ? hosted.add(id) : hosted.delete(id); wake(); },
+    tap: id => {
+      const el = els.get(id)?.deref();
+      if (el?.isConnected && performance.now() - clicked > 400) { tapped = performance.now(); el.click(); }
+      wake();
+    },
+    type: (id, n, text) => {
+      const ta = comps[id];
+      seqs[id] = n;
+      if (!ta) return;
+      ta.value = text;
+      ta.setSelectionRange(text.length, text.length);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
       wake();
     },
     write: (id, text) => {
@@ -364,7 +422,7 @@ globalThis.shell = (() => {
       el.dispatchEvent(new Event('input', { bubbles: true }));
       wake();
     },
-    blur: () => comp?.ta.dispatchEvent(new FocusEvent('blur')),
+    blur: id => comps[id]?.dispatchEvent(new FocusEvent('blur')),
     lift,
     // A drawer with its own field rides above the keyboard. The composer is native and lifts itself.
     under: h => {
@@ -372,7 +430,7 @@ globalThis.shell = (() => {
       s.style.paddingBottom = on ? h + 'px' : '';
       if (on) scrollTo(0, 0);
     },
-    height: h => root.style.setProperty('--sh-ch', h + 'px'),
+    height: (id, h) => $(id)?.style.setProperty('--sh-ch', h + 'px'),
     close: () => {
       const s = $('sheet');
       s.click();

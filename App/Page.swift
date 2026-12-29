@@ -3,12 +3,9 @@ import WebKit
 
 /// What bridge.js last saw on the page.
 struct PageState: Decodable {
-    var bars: [Bar] = []
-    var comp: Comp?
+    var layers: [Layer.State] = []
     var sheet: [Block]?
     var ready = false
-    /// A page is sliding in or out and carries its own buttons.
-    var moving = false
 }
 
 @MainActor
@@ -22,17 +19,16 @@ final class Page: NSObject, ObservableObject {
     @Published private(set) var state = PageState()
     /// The open drawer, kept while its sheet slides away.
     @Published private(set) var drawer: [Block] = []
-    /// The glass the drawer grows out of, when one was just tapped.
-    @Published private(set) var source: String?
     /// Swiped away here, while the page still has to close it.
     @Published private(set) var closing = false
     @Published private(set) var pics: [String: UIImage] = [:]
-    @Published private(set) var text = ""
     @Published private(set) var failed = false
     @Published private(set) var painted = false
-    @Published var focus = false
-    private var seq = 0
-    private var tapped = (from: "", at: Date.distantPast)
+    /// Bottom to top. The numbers are the widths bridge.js gives their markers.
+    private lazy var layers = [Layer("side", 20011, page: self), Layer("chat", 20012, page: self), Layer("thr", 20013, page: self)]
+    private var hosting = false
+    /// The layer whose message box is above the keyboard.
+    private var typing: String?
     private var opened = Date()
     var prefs = Prefs() { didSet { if prefs != oldValue { sendPrefs() } } }
 
@@ -50,6 +46,11 @@ final class Page: NSObject, ObservableObject {
         c.userContentController.addUserScript(.init(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
 
         let v = BareWebView(frame: .zero, configuration: c)
+        v.glass = { [weak self, unowned v] p, e in
+            guard let self else { return nil }
+            for l in layers.reversed() { if let hit = l.hit(p, from: v, with: e) { return hit } }
+            return nil
+        }
         v.navigationDelegate = self
         v.uiDelegate = self
         v.isOpaque = false
@@ -69,27 +70,39 @@ final class Page: NSObject, ObservableObject {
         view.load(URLRequest(url: Self.home))
     }
 
-    func tap(_ id: Int, from: String? = nil) {
-        if let from { tapped = (from, Date()) }
-        run("shell.tap(\(id))")
+    func tap(_ id: Int) { run("shell.tap(\(id))") }
+
+    func write(_ id: Int, _ s: String) { run("shell.write(\(id),\(Self.json(s)))") }
+
+    static func json(_ v: some Encodable) -> String {
+        (try? JSONEncoder().encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
     }
 
-    func typed(_ s: String) {
-        guard s != text, let json = try? JSONEncoder().encode(s) else { return }
-        text = s
-        seq += 1
-        run("shell.type(\(seq),\(String(decoding: json, as: UTF8.self)))")
+    func keyboard(_ height: CGFloat, _ id: String) {
+        // A box left behind closes its keyboard after the next one has opened its own.
+        guard height > 0 || typing == id else { return }
+        typing = height > 0 ? id : nil
+        run("shell.lift(\(Int(height)))")
     }
-
-    func write(_ id: Int, _ s: String) {
-        guard let json = try? JSONEncoder().encode(s) else { return }
-        run("shell.write(\(id),\(String(decoding: json, as: UTF8.self)))")
-    }
-
-    func blur() { run("shell.blur()") }
-    func keyboard(_ height: CGFloat) { run("shell.lift(\(Int(height)))") }
     func under(_ height: CGFloat) { run("shell.under(\(Int(height)))") }
-    func composerHeight(_ height: CGFloat) { run("shell.height(\(Int(height.rounded(.up))))") }
+
+    /// WebKit makes a marker's scroll view a few frames after the page asks, and again whenever it rebuilds the layer.
+    func host() {
+        guard !hosting else { return }
+        hosting = true
+        Task {
+            for _ in 0..<90 {
+                for l in layers where l.wanted && !l.attached && l.attach() { run("shell.hosted('\(l.id)',true)") }
+                if layers.allSatisfy({ !$0.wanted || $0.attached }) { break }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            hosting = false
+            for l in layers where l.wanted && !l.attached {
+                NSLog("shell no place for the glass in %@", l.id)
+                run("shell.hosted('\(l.id)',false)")
+            }
+        }
+    }
 
     func closeDrawer() {
         guard state.sheet != nil, !closing else { return }
@@ -104,11 +117,13 @@ final class Page: NSObject, ObservableObject {
 
     private func show(_ s: PageState) {
         if let d = s.sheet {
-            if state.sheet == nil { source = tapped.at.timeIntervalSinceNow > -2 ? tapped.from : nil }
             if d != drawer { drawer = d }
         } else { closing = false }
-        // The page changed the text itself: a draft, a picked tag, or a sent message.
-        if let c = s.comp, c.id != state.comp?.id || c.seq == seq, c.text != text { text = c.text }
+        for new in s.layers {
+            guard let l = layers.first(where: { $0.id == new.id }) else { continue }
+            l.show(new)
+            if !l.attached { host() }
+        }
         state = s
         if s.ready { paint("page") }
     }
@@ -126,12 +141,16 @@ final class Page: NSObject, ObservableObject {
         run("shell.prefs(\(prefs.flat),\(prefs.contrast))")
     }
 
-    private func run(_ js: String) { view.evaluateJavaScript(js, in: nil, in: Self.world) { _ in } }
+    func run(_ js: String) { view.evaluateJavaScript(js, in: nil, in: Self.world) { _ in } }
 }
 
 /// Without the bar of arrows and a tick that iOS puts above the keyboard for web pages.
 final class BareWebView: WKWebView {
     override var inputAccessoryView: UIView? { nil }
+
+    /// The glass at a point. WebKit does not know about it and would hand the touch to the page underneath.
+    var glass: ((CGPoint, UIEvent?) -> UIView?)?
+    override func hitTest(_ p: CGPoint, with e: UIEvent?) -> UIView? { glass?(p, e) ?? super.hitTest(p, with: e) }
 }
 
 struct PageView: UIViewRepresentable {
@@ -147,12 +166,13 @@ struct PageView: UIViewRepresentable {
 
 extension Page: WKScriptMessageHandler {
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-        struct Message: Decodable { let state: PageState?, pics: [String: Data]?, focus: Bool?, buzz: Double? }
+        struct Focus: Decodable { let id: String, on: Bool }
+        struct Message: Decodable { let state: PageState?, pics: [String: Data]?, focus: Focus?, buzz: Double? }
         guard let s = m.body as? String else { return }
         do {
             let m = try JSONDecoder().decode(Message.self, from: Data(s.utf8))
             for (k, d) in m.pics ?? [:] { pics[k] = UIImage(data: d) }
-            if let f = m.focus, f != focus { focus = f }
+            if let f = m.focus { layers.first { $0.id == f.id }?.focus = f.on }
             if let s = m.state { show(s) }
             if let ms = m.buzz { UIImpactFeedbackGenerator(style: ms >= 12 ? .medium : .light).impactOccurred() }
         } catch { NSLog("shell message failed: %@", "\(error)") }
@@ -175,7 +195,7 @@ extension Page: WKNavigationDelegate, WKUIDelegate {
     // Not when a load starts: one that never arrives, such as a link opened outside, leaves the old page and its buttons.
     func webView(_ v: WKWebView, didCommit n: WKNavigation!) {
         clock("first bytes")
-        seq = 0
+        layers.forEach { $0.reset() }
         show(PageState())
         // The app scrolls its own lists and must never move as a whole. Plain pages such as Privacy do scroll.
         v.scrollView.isScrollEnabled = v.url?.path() != Self.home.path()
