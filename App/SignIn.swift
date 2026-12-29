@@ -11,7 +11,7 @@ final class SignIn: NSObject {
     private var answer: Answer?
     /// Both stop when nothing holds them.
     private var webSheet: ASWebAuthenticationSession?
-    private var appleSheet:ASAuthorizationController?
+    private var appleSheet: ASAuthorizationController?
 
     init(window: @escaping () -> UIWindow?) { self.window = window }
 
@@ -28,7 +28,7 @@ final class SignIn: NSObject {
 
     private func finish(_ r: [String: String]) {
         let done = answer
-        (answer, webSheet, appleSheet) =(nil, nil, nil)
+        (answer, webSheet, appleSheet) = (nil, nil, nil)
         done?(r)
     }
 
