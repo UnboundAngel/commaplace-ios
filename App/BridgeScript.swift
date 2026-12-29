@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 enum BridgeScript {
     /// The page sees it as `SHELL`. Raise it when this app gains something bridge.js has to check for before using.
-    static let shell = 1
+    static let shell = 2
     static let cache = URL.cachesDirectory.appending(path: "bridge.js")
     static var bundled: String { try! String(contentsOf: Bundle.main.url(forResource: "bridge", withExtension: "js")!, encoding: .utf8) }
 

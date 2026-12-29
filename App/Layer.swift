@@ -59,6 +59,7 @@ final class Layer: ObservableObject {
             host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             holder.addSubview(host.view)
         }
+        s.topEdgeEffect.isHidden = true
         holder.frame = CGRect(origin: .zero, size: s.bounds.size)
         s.addSubview(holder)
         host.didMove(toParent: host.parent)

@@ -17,6 +17,8 @@ struct Bar: Decodable, Identifiable, Equatable {
     /// On the screen with nothing over it.
     let live: Bool
     let items: [Item]
+    /// Only on a plate: glass behind a surface the page draws itself, with these corners.
+    let r: CGFloat?
     var frame: CGRect { CGRect(x: x, y: y, width: w, height: h) }
 }
 
@@ -76,14 +78,21 @@ struct LayerGlass: View {
         GlassEffectContainer(spacing: 4) {
             ZStack(alignment: .topLeading) {
                 ForEach(layer.bars) { bar in
-                    HStack(spacing: 0) {
-                        ForEach(Array(bar.items.enumerated()), id: \.offset) { _, item in GlassButton(page: page, item: item) }
+                    if let r = bar.r {
+                        Color.clear
+                            .frame(width: bar.w, height: bar.h)
+                            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: r, style: .continuous))
+                            .position(x: bar.frame.midX, y: bar.frame.midY)
+                    } else {
+                        HStack(spacing: 0) {
+                            ForEach(Array(bar.items.enumerated()), id: \.offset) { _, item in GlassButton(page: page, item: item) }
+                        }
+                        .padding(.horizontal, bar.items.count > 1 ? 4 : 0)
+                        .frame(width: bar.w, height: bar.h)
+                        // The list's button has the corners of the search field beside it. The rest are round.
+                        .glass(bar.id, in: ns, shape: RoundedRectangle(cornerRadius: layer.id == "side" ? 14 : bar.h / 2))
+                        .position(x: bar.frame.midX, y: bar.frame.midY)
                     }
-                    .padding(.horizontal, bar.items.count > 1 ? 4 : 0)
-                    .frame(width: bar.w, height: bar.h)
-                    // The list's button has the corners of the search field beside it. The rest are round.
-                    .glass(bar.id, in: ns, shape: RoundedRectangle(cornerRadius: layer.id == "side" ? 14 : bar.h / 2))
-                    .position(x: bar.frame.midX, y: bar.frame.midY)
                 }
                 if let c = layer.comp { Composer(page: page, layer: layer, c: c, ns: ns) }
             }

@@ -121,8 +121,8 @@ final class ShellTests: XCTestCase {
             $0.isHittable && (0.25...0.65).contains($0.frame.midY / app.frame.height)
         })
         drawer(more ?? app.webViews.firstMatch, "glass-idea", then: "Create thread")
-        // Naming the thread is the page's own drawer, which has to clear the keyboard.
-        let create = app.webViews.buttons.matching(NSPredicate(format: "label == 'Create Thread'")).firstMatch
+        // Naming the thread is a native drawer too, and its button has to clear the keyboard.
+        let create = app.buttons["Create Thread"].firstMatch
         XCTAssert(create.waitForExistence(timeout: 5), "No drawer to name the thread")
         sleep(1)
         shot("glass-naming")

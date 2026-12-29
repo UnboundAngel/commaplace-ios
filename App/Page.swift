@@ -33,7 +33,8 @@ final class Page: NSObject, ObservableObject {
     @Published private(set) var tries = 0
     @Published private(set) var online = true
     /// Bottom to top. The numbers are the widths bridge.js gives their markers.
-    private lazy var layers = [Layer("side", 20011, page: self), Layer("chat", 20012, page: self), Layer("thr", 20013, page: self)]
+    private lazy var layers = [Layer("side", 20011, page: self), Layer("chat", 20012, page: self), Layer("thr", 20013, page: self),
+        Layer("panel", 20021, page: self), Layer("me", 20022, page: self), Layer("selbar", 20023, page: self)]
     private var hosting = false
     /// The layer whose message box is above the keyboard.
     private var typing: String?
@@ -67,6 +68,8 @@ final class Page: NSObject, ObservableObject {
         v.backgroundColor = UIColor(Color.base)
         v.scrollView.contentInsetAdjustmentBehavior = .never
         v.scrollView.bounces = false
+        // Or iOS lays its own dark strip with a hairline under the status bar, over the page.
+        v.scrollView.topEdgeEffect.isHidden = true
         #if DEBUG
         v.isInspectable = true
         #endif

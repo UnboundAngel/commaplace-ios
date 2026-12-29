@@ -5,11 +5,16 @@ globalThis.shell = (() => {
   // The page's sliding layers and the buttons on each. Each gets a marker, which WebKit backs with a real scroll view: the
   // shell puts its glass in there, so the page's own swipes, slides and scrolling carry it.
   const LAYERS = { side: ['.srow .sq'], chat: ['.chd .back', '.chd .dmtr', '.dend'], thr: ['.chd .back', '.chd .rth', '.chd .dmtr', '.dend'] };
+  // Bigger surfaces the page keeps drawing itself, with the shell's glass behind them: a drawer it cannot rebuild, the
+  // profile bar and the select bar. The number is the corner radius. Needs shell 2.
+  const PLATES = globalThis.SHELL >= 2 ? { panel: 18, me: 14, selbar: 0 } : {};
+  // Before that, only the select bar's own two buttons can be glass.
+  if (!(globalThis.SHELL >= 2)) LAYERS.chat.push('.selh .ib', '.selall');
   // How the shell tells the markers apart. The same numbers are in Page.swift.
-  const WIDE = { side: 20011, chat: 20012, thr: 20013 };
+  const WIDE = { side: 20011, chat: 20012, thr: 20013, panel: 20021, me: 20022, selbar: 20023 };
   // Buttons not named here show the page's own icon.
   const SYMBOL = { back: 'chevron.left', thback: 'chevron.left', threads: 'bubble.left.and.bubble.right.fill', chmore: 'ellipsis', dmend: 'arrow.down', pins: 'pin.fill', sortmenu: 'arrow.up.arrow.down', compose: 'plus', seltoggle: 'checkmark.circle', ctag: 'number', dmplus: 'plus', cmore: 'chevron.right' };
-  const LOOSE = 'input,textarea:not([data-native]),select,canvas,video,pre,table,.art,.artp,.jnh,[contenteditable]';
+  const LOOSE = 'input:not([data-native]),textarea:not([data-native]),select,canvas,video,pre,table,.art,.artp,.jnh,[contenteditable]';
   const root = document.documentElement, $ = id => document.getElementById(id);
   const ids = new WeakMap(), els = new Map(), pics = new Map(), last = new WeakMap();
   const markers = {}, hosted = new Set(), seqs = {};
@@ -23,6 +28,12 @@ globalThis.shell = (() => {
     .sh-l>i{display:block;height:1px}
     .sh-n{background:none!important;border-color:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;-webkit-text-fill-color:transparent!important}
     .sh-n *,.sh-n::after{opacity:0!important}
+    #selbar{position:relative;z-index:1}
+    .selh .selall{height:36px;padding:0 14px}
+    .sh-p{position:absolute;inset:0;z-index:-1;overflow:scroll;pointer-events:none}
+    .sh-p>i{display:block;height:1px}
+    .sh-g{background:transparent!important;border-color:transparent!important}
+    #panel.sh-g::after{content:none}
     .crow.sh-c{opacity:0!important;height:var(--sh-ch,46px)}
     .cbx:has(>.tray.on) .crow.sh-c{margin-top:8px}
     .cbx:has(>.sh-c)::before,.cbx:has(>.sh-c)::after{bottom:calc(var(--sh-ch,46px) + 8px)!important}
@@ -125,7 +136,7 @@ globalThis.shell = (() => {
   };
 
   const item = b => {
-    const act = b.dataset.act || b.id, symbol = SYMBOL[act] || '';
+    const act = b.dataset.act || b.id, symbol = act === 'seltoggle' && b.closest('.selh') ? 'xmark' : SYMBOL[act] || '';
     const app = act === 'target', faces = app ? [b] : [...b.querySelectorAll('.av,.mini')], icon = faces.length ? faces : [...b.querySelectorAll('svg')].slice(0, 1);
     const text = app ? '' : [...b.childNodes].filter(n => n.nodeType === 3 || n.matches?.('span:not(.av,.mini)')).map(words).join(' ').trim();
     const shown = symbol ? [] : icon.map(pic);
@@ -212,7 +223,32 @@ globalThis.shell = (() => {
     }
     for (const el of live) if (!seen.has(el)) flag(el, 'sh-n', false);
     live = seen;
+    readPlates(out);
     return out;
+  };
+
+  // A marker behind the content of a surface, which has to be its own stacking context. The page's own background goes
+  // once the shell's glass is there.
+  const readPlates = out => {
+    for (const id in PLATES) {
+      const el = $(id), on = !!el?.offsetWidth && (id !== 'panel' || $('sheet').classList.contains('on') && !root.classList.contains('sh-s'));
+      if (!on) { if (el) flag(el, 'sh-g', false); continue; }
+      let m = markers[id];
+      if (!m || m.parentNode !== el) {
+        m?.remove();
+        m = markers[id] = document.createElement('div');
+        m.className = 'sh-p';
+        m.ariaHidden = 'true';
+        m.append(document.createElement('i'));
+        m.firstChild.style.width = WIDE[id] + 'px';
+        el.append(m);
+        hosted.delete(id);
+      }
+      const r = PLATES[id];
+      // A drawer runs on past the bottom, so only its top corners are round.
+      out.push({ id, bars: [{ id: 'plate', x: 0, y: 0, w: el.offsetWidth, h: el.offsetHeight + (id === 'panel' ? r : 0), r, live: false, items: [] }], comp: null });
+      flag(el, 'sh-g', hosted.has(id));
+    }
   };
 
   // A drawing takes its colours and widths from the page's stylesheet, so they are written onto the copy. The key is
@@ -266,7 +302,8 @@ globalThis.shell = (() => {
       if (n.matches('.lbl') && !btns.length) {
         const end = n.matches('.lim') ? n.lastElementChild : null;
         add('label', { text: words(end ? n.firstChild : n), sub: words(end) });
-      } else if (n.matches('[data-native]')) add('field', { id: ref(n), text: n.value, sub: n.placeholder, max: n.maxLength });
+      } else if (n.matches('[data-native]')) add('field', { id: ref(n), text: n.value, sub: n.placeholder, max: n.maxLength, line: n.matches('input') });
+      else if (n.id === 'qbox') quests(n, add);
       else if (n.matches('.aih') && btns.length === 1) add('head', { text: words(n.firstChild), chips: [{ ...chip(btns[0]), on: !btns[0].disabled }] });
       else if (n.matches('.hb,.shd')) {
         const back = btns.find(b => b.ariaLabel === 'Back'), av = n.querySelector('.av');
@@ -307,16 +344,35 @@ globalThis.shell = (() => {
         }
       } else if (n.matches('.types,.seg4') && kids.every(k => k.matches('button,i'))) add('chips', { chips: btns.map(chip) });
       else if (n.matches('.quote') || n.matches('.note') && !btns.length) add(n.matches('.quote') ? 'quote' : 'note', { text: n.innerText.trim() });
-      else if (n.matches('.btns,.sgb') && kids.every(k => k.matches('button') && !k.disabled)) add('buttons', { chips: btns.map(b => ({ ...chip(b), text: words(b), tint: b.matches('.pri') || b.style.background ? rgba(getComputedStyle(b).backgroundColor) : null })) });
-      else if (!n.matches('.holdm,.kp,.sgz,#sgp') || !read(n, out)) return null;
+      // A drawer's footer keeps its disabled button, faded: Save waits for typing, which must not swap the whole drawer.
+      else if (n.matches('.btns,.sgb') && kids.every(k => k.matches('button') && (!k.disabled || n.closest('.agft')))) add('buttons', { chips: btns.map(b => {
+        const tint = b.matches('.pri') || b.style.background ? rgba(getComputedStyle(b).backgroundColor) : null;
+        if (tint && b.disabled) tint[3] *= .45;
+        return { ...chip(b), text: words(b), tint };
+      }) });
+      else if (!n.matches('.holdm,.kp,.sgz,#sgp,.agft') || !read(n, out)) return null;
     }
     return out;
+  };
+  // Daily quests: the chest, its title, then a row for each quest with its drawing and count.
+  const quests = (box, add) => {
+    const chest = box.querySelector('.g-chest svg'), open = box.querySelector('.g-chest button'), claim = box.querySelector(':scope>.btn');
+    if (chest) add('sugg', { id: open ? ref(open) : null, pics: [art(chest)] });
+    add('head', { text: words(box.querySelector('h2')) });
+    add('rows', { rows: [...box.querySelectorAll('.g-toks button')].map(b => ({
+      id: ref(b), tap: !b.disabled, text: words(b.querySelector('b')), sub: '', pics: [art(b.querySelector('svg.art'))], value: words(b.querySelector('small')),
+      end: b.disabled ? 'check' : '', bad: false, off: false, seg: [], tint: null,
+    })) });
+    if (claim) add('buttons', { chips: [{ ...chip(claim), text: words(claim), tint: rgba(getComputedStyle(claim).backgroundColor) }] });
+    add('note', { text: words(box.querySelector('.note')) });
   };
   const readDrawer = () => {
     const s = $('sheet'), body = $('pbody'), on = !!body && s.classList.contains('on') && !s.classList.contains('at');
     if (!on) refused = false;
-    // The Suggestions sheet's drawings go across as pictures, so art does not send it back to the page.
-    if (dirty) drawer = on && !refused && ![...body.querySelectorAll(LOOSE)].some(e => !e.closest('#sgp')) ? read(body) : null;
+    // A drawer that only asks for a name is typed into natively too.
+    if (on) for (const e of body.querySelectorAll('input.field:not([type]):not([readonly]):not([data-native])')) e.dataset.native = '';
+    // The drawings of Suggestions and Daily quests go across as pictures, so art does not send them back to the page.
+    if (dirty) drawer = on && !refused && ![...body.querySelectorAll(LOOSE)].some(e => !e.closest('#sgp,#qbox')) ? read(body) : null;
     if (!drawer?.length) drawer = null;
     dirty = false;
     // A closed drawer stays covered until the page's own has left, or that one slides out a second time.

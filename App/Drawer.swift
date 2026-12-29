@@ -25,6 +25,8 @@ struct Block: Decodable, Equatable {
     let kind, text, sub: String
     let back: Int
     let id, max: Int?
+    /// A one-line field.
+    let line: Bool?
     let top, count: String?
     let pair: [String]?
     let pics: [String]
@@ -255,8 +257,9 @@ private struct Field: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField(b.sub, text: $text, axis: .vertical)
-            .lineLimit(3...6)
+        TextField(b.sub, text: $text, axis: b.line == true ? .horizontal : .vertical)
+            .lineLimit(b.line == true ? 1...1 : 3...6)
+            .submitLabel(b.line == true ? .done : .return)
             .tint(Color.clay)
             .focused($focused)
             .padding(14)
