@@ -8,7 +8,7 @@ concurrency:
 jobs:
   look:
     name: ${{ matrix.look }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -25,7 +25,7 @@ jobs:
       - name: Start the simulator
         run: |
           xcodebuild -version
-          ID=$(xcrun simctl list devices available -j | jq -r '[.devices|to_entries|sort_by(.key)|reverse[]|select(.key|contains("iOS-26"))|.value[]|select(.name=="iPhone 17 Pro Max")][0].udid')
+          ID=$(xcrun simctl list devices available -j | jq -r '[.devices|to_entries|sort_by(.key)|reverse[]|select(.key|contains("iOS-27-0"))|.value[]|select(.name=="iPhone 18 Pro Max")][0].udid')
           echo "ID=$ID" >> "$GITHUB_ENV"
           xcrun simctl boot "$ID"
           mkdir -p out
