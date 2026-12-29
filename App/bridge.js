@@ -252,7 +252,9 @@ globalThis.shell = (() => {
     if (dirty) drawer = on && !refused && ![...body.querySelectorAll(LOOSE)].some(e => !e.closest('#sgp')) ? read(body) : null;
     if (!drawer?.length) drawer = null;
     dirty = false;
-    root.classList.toggle('sh-s', !!drawer);
+    // A closed drawer stays covered until the page's own has left, or that one slides out a second time.
+    if (drawer || on) root.classList.toggle('sh-s', !!drawer);
+    else if (getComputedStyle(s).visibility === 'hidden') root.classList.remove('sh-s');
     return drawer;
   };
 
@@ -264,7 +266,7 @@ globalThis.shell = (() => {
   };
   // A page on its way in or out carries its own buttons: glass is placed from here a moment late and would trail behind.
   const scan = () => {
-    const was = moving;
+    const was = moving, sheet = readDrawer();
     moving = slides($('chat')) || slides($('thr'));
     if (moving) {
       if (!was) { root.classList.add('sh-m'); if (comp) post({ focus: false }); }
@@ -273,7 +275,7 @@ globalThis.shell = (() => {
       if (was) setTimeout(() => { if (!moving) root.classList.remove('sh-m'); }, 50);
       seen = { bars: readBars(), comp: readComp() };
     }
-    const s = { state: { sheet: readDrawer(), ...seen, moving, ready: ready === 2, place: place() } };
+    const s = { state: { sheet, ...seen, moving, ready: ready === 2, place: place() } };
     if (!ready && $('side')?.childElementCount) {
       ready = 1;
       // Two frames later the page is really on the screen.
