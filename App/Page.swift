@@ -7,6 +7,8 @@ struct PageState: Decodable {
     var comp: Comp?
     var sheet: [Block]?
     var ready = false
+    /// A page is sliding in or out and carries its own buttons.
+    var moving = false
 }
 
 @MainActor
@@ -170,11 +172,14 @@ extension Page: WKNavigationDelegate, WKUIDelegate {
         return nil
     }
 
-    func webView(_ v: WKWebView, didStartProvisionalNavigation n: WKNavigation!) {
+    // Not when a load starts: one that never arrives, such as a link opened outside, leaves the old page and its buttons.
+    func webView(_ v: WKWebView, didCommit n: WKNavigation!) {
+        clock("first bytes")
         seq = 0
         show(PageState())
+        // The app scrolls its own lists and must never move as a whole. Plain pages such as Privacy do scroll.
+        v.scrollView.isScrollEnabled = v.url?.path() != Self.home.path()
     }
-    func webView(_ v: WKWebView, didCommit n: WKNavigation!) { clock("first bytes") }
     func webView(_ v: WKWebView, didFinish n: WKNavigation!) {
         clock("loaded")
         sendPrefs()

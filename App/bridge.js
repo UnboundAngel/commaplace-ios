@@ -1,20 +1,21 @@
 // Tells the shell what the page shows (floating buttons, composer, open drawer) so it can draw them natively, and
 // passes taps, typing and the device's settings back. Anything it does not recognise keeps the page's own look.
 globalThis.shell = (() => {
-  const BARS = ['#chat .chd .back', '#chat .chd .dmtr', '#chat .dend', '#thr .chd .back', '#thr .chd .rth', '#thr .chd .dmtr', '#thr .dend', '#side .sname', '#side .snb', '#side .sq'];
+  const BARS = ['#chat .chd .back', '#chat .chd .dmtr', '#chat .dend', '#thr .chd .back', '#thr .chd .rth', '#thr .chd .dmtr', '#thr .dend'];
   // Buttons not named here show the page's own icon.
-  const SYMBOL = { back: 'chevron.left', thback: 'chevron.left', threads: 'bubble.left.and.bubble.right.fill', chmore: 'ellipsis', dmend: 'arrow.down', pins: 'pin.fill', sortmenu: 'arrow.up.arrow.down', seltoggle: 'checkmark.circle', menu: 'chevron.right', invite: 'square.and.arrow.up', compose: 'plus', ctag: 'number', dmplus: 'plus', cmore: 'chevron.right' };
+  const SYMBOL = { back: 'chevron.left', thback: 'chevron.left', threads: 'bubble.left.and.bubble.right.fill', chmore: 'ellipsis', dmend: 'arrow.down', pins: 'pin.fill', sortmenu: 'arrow.up.arrow.down', seltoggle: 'checkmark.circle', ctag: 'number', dmplus: 'plus', cmore: 'chevron.right' };
   const LOOSE = 'input,textarea:not([data-native]),select,canvas,video,pre,table,.art,.artp,.jnh,[contenteditable]';
   const root = document.documentElement, $ = id => document.getElementById(id);
-  const ids = new WeakMap(), els = new Map(), tints = new WeakMap(), pics = new Map(), last = new WeakMap();
+  const ids = new WeakMap(), els = new Map(), pics = new Map(), last = new WeakMap();
   let live = new Set(), comp = null, drawer = null, dirty = true, refused = false, ready = 0;
-  let next = 1, seq = 0, sent = '', until = 0, running = false, hushed = false;
+  let next = 1, seq = 0, sent = '', until = 0, running = false, hushed = false, moving = false, seen = { bars: [], comp: null };
 
   const css = document.createElement('style');
   css.textContent = `
-    .sh-n{background:none!important;border-color:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;-webkit-text-fill-color:transparent!important}
-    .sh-n *,.sh-n::after{opacity:0!important}
-    .crow.sh-c{opacity:0!important;height:var(--sh-ch,46px)}
+    :root:not(.sh-m) .sh-n{background:none!important;border-color:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;-webkit-text-fill-color:transparent!important}
+    :root:not(.sh-m) .sh-n *,:root:not(.sh-m) .sh-n::after{opacity:0!important}
+    :root:not(.sh-m) .crow.sh-c{opacity:0!important}
+    .crow.sh-c{height:var(--sh-ch,46px)}
     .cbx:has(>.tray.on) .crow.sh-c{margin-top:8px}
     .cbx:has(>.sh-c)::before,.cbx:has(>.sh-c)::after{bottom:calc(var(--sh-ch,46px) + 8px)!important}
     .sh-s #sheet,.sh-s #sheet *{opacity:0!important;pointer-events:none!important}
@@ -117,18 +118,8 @@ globalThis.shell = (() => {
       if (!r || !open(el, r)) continue;
       const items = (el.matches('button') ? [el] : [...el.querySelectorAll('button')].filter(b => b.offsetWidth)).map(item);
       if (!items.length || !items.every(Boolean)) continue;
-      const bar = { id, x: r.x, y: r.y, w: r.width, h: r.height, items, tint: null };
-      if (el.matches('.sname')) {
-        const t = document.createRange();
-        t.selectNodeContents(el);
-        Object.assign(bar, { y: r.y + r.height / 2 - 21, h: 42, w: Math.min(r.width, t.getBoundingClientRect().width + 34) });
-      }
-      if (el.matches('.snb')) {
-        if (!tints.has(el)) tints.set(el, rgba(getComputedStyle(el).backgroundColor));
-        bar.tint = tints.get(el);
-      }
       seen.add(el);
-      out.push(bar);
+      out.push({ id, x: r.x, y: r.y, w: r.width, h: r.height, items });
       flag(el, 'sh-n', true);
     }
     for (const el of live) if (!seen.has(el)) flag(el, 'sh-n', false);
@@ -265,8 +256,24 @@ globalThis.shell = (() => {
     return drawer;
   };
 
+  const slides = el => !!el && (!!el.style.transform || el.getAnimations().some(a => a.transitionProperty === 'transform'));
+  // Where to come back to if the system throws the page away.
+  const place = () => {
+    const on = $('app')?.classList.contains('chat') ? document.querySelector('#side .ch.on')?.dataset : null;
+    return { app: document.querySelector('#rail .sel')?.dataset.a || '', act: on?.act || '', ch: on?.c || '' };
+  };
+  // A page on its way in or out carries its own buttons: glass is placed from here a moment late and would trail behind.
   const scan = () => {
-    const sheet = readDrawer(), s = { state: { sheet, bars: readBars(), comp: readComp(), ready: ready === 2 } };
+    const was = moving;
+    moving = slides($('chat')) || slides($('thr'));
+    if (moving) {
+      if (!was) { root.classList.add('sh-m'); if (comp) post({ focus: false }); }
+    } else {
+      // The page's buttons stay until the glass is back.
+      if (was) setTimeout(() => { if (!moving) root.classList.remove('sh-m'); }, 50);
+      seen = { bars: readBars(), comp: readComp() };
+    }
+    const s = { state: { sheet: readDrawer(), ...seen, moving, ready: ready === 2, place: place() } };
     if (!ready && $('side')?.childElementCount) {
       ready = 1;
       // Two frames later the page is really on the screen.
@@ -277,7 +284,7 @@ globalThis.shell = (() => {
   };
   const loop = () => {
     scan();
-    if (performance.now() < until) requestAnimationFrame(loop); else running = false;
+    if (moving || performance.now() < until) requestAnimationFrame(loop); else running = false;
   };
   const wake = () => {
     until = performance.now() + 600;
@@ -306,6 +313,11 @@ globalThis.shell = (() => {
     hushed = false;
   }, true);
 
+  // The page forgets a swipe when a second finger lands and leaves itself half way across, so the swipe is called off first.
+  addEventListener('touchstart', e => {
+    if (moving && e.touches.length > 1) for (const id of ['chat', 'thr']) $(id)?.dispatchEvent(new Event('touchcancel'));
+  }, { capture: true, passive: true });
+
   // The page's taps are played by the phone, so it skips its browser tricks. detail is the strength in ms.
   addEventListener('buzz', e => { e.preventDefault(); post({ buzz: e.detail || 10 }); });
 
@@ -325,11 +337,15 @@ globalThis.shell = (() => {
     new MutationObserver(() => { dirty = true; scan(); wake(); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributeFilter: ['class', 'style', 'hidden', 'disabled', 'aria-disabled', 'aria-pressed', 'placeholder', 'data-n'] });
     addEventListener('transitionend', () => { dirty = true; }, { capture: true, passive: true });
     for (const t of ['transitionrun', 'transitionend', 'animationend', 'pointerdown', 'pointerup', 'resize']) addEventListener(t, wake, { capture: true, passive: true });
-    addEventListener('scroll', e => { if (e.target.id === 'side') wake(); }, { capture: true, passive: true });
     wake();
   });
 
   return {
+    go: p => {
+      const find = (list, f) => [...document.querySelectorAll(list)].find(b => f(b.dataset)), app = find('#rail [data-act="app"]', d => d.a === p.app);
+      if (app && !app.matches('.sel')) app.click();
+      if (p.act) requestAnimationFrame(() => find('#side .ch', d => d.act === p.act && (d.c || '') === p.ch)?.click());
+    },
     tap: id => { const el = els.get(id)?.deref(); if (el?.isConnected) el.click(); wake(); },
     type: (n, text) => {
       seq = n;

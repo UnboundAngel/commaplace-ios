@@ -20,6 +20,7 @@ struct Composer: View {
     @State private var keyboard: CGFloat = 0
 
     private var lift: CGFloat { focused ? keyboard : 0 }
+    private var sends: Bool { c.go || !page.text.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,17 +31,19 @@ struct Composer: View {
                         .glass("lead", in: ns, shape: Capsule())
                 }
                 HStack(alignment: .bottom, spacing: 0) {
-                    buttons(c.inner, from: "box")
+                    buttons(c.inner, from: "box").padding(.leading, c.inner.isEmpty ? 0 : 4)
                     TextField("", text: Binding(get: { page.text }, set: { page.typed($0) }), prompt: Text(c.hint).foregroundStyle(.white.opacity(0.6)), axis: .vertical)
                         .lineLimit(1...6)
                         .font(.system(size: 17))
                         .tint(Color.clay)
                         .focused($focused)
                         .padding(.vertical, 12)
+                        .frame(minHeight: 46)
                         .padding(.leading, c.inner.isEmpty ? 16 : 4)
+                        .padding(.trailing, c.trail.isEmpty && !sends ? 16 : 4)
                         .accessibilityIdentifier("glass.field")
-                    buttons(c.trail, from: "box")
-                    if c.go || !page.text.isEmpty {
+                    buttons(c.trail, from: "box").padding(.trailing, c.trail.isEmpty || sends ? 0 : 4)
+                    if sends {
                         GlassButton(page: page, item: c.send, from: "box", ink: c.go ? .black : .white)
                             .frame(width: 36, height: 36)
                             .background(Color.white.opacity(c.go ? 1 : 0.12), in: .circle)
@@ -59,7 +62,7 @@ struct Composer: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .animation(.smooth(duration: 0.3), value: lift)
         .animation(.smooth(duration: 0.25), value: c.lead.count)
-        .animation(.smooth(duration: 0.2), value: c.go || !page.text.isEmpty)
+        .animation(.smooth(duration: 0.2), value: sends)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
             guard let f = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             keyboard = max(0, page.view.bounds.height - f.minY)
