@@ -4,7 +4,7 @@ A thin native shell around [Commaplace](https://ideas.ruforge.app). The page fil
 
 Google and Apple sign-in run in the system's own sheets (`App/SignIn.swift`), and the page finishes them with the server.
 
-There is no Mac behind this. Every push builds the app on a GitHub macOS runner, opens it in an iPhone simulator, and uploads screenshots and a recording as the `look-` artifacts.
+There is no Mac behind this. Running the `Simulator` workflow by hand builds the app on a GitHub macOS runner, opens it in an iPhone simulator, and uploads screenshots and a recording as the `look-` artifacts.
 
 Running the `TestFlight` workflow by hand signs the app and uploads it to App Store Connect.
 
