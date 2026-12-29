@@ -35,8 +35,8 @@ globalThis.shell = (() => {
     .sh-flat #app .dt .chd :is(.back,.dmtr,.clav,.rth,.dth),.sh-flat .dend,.sh-flat .vwg{background:#1c1c1c;backdrop-filter:none;-webkit-backdrop-filter:none}
     :root.sh-hc{--mu:#d9d7cf;--fa:#b8b5ac;--dmr:1px solid #ffffff80}`;
   root.append(css);
-  // The page leaves the keyboard under its drawers to `under`.
-  root.dataset.shell = '';
+  // The page leaves the keyboard under its drawers to `under`, and asks this app for Google and Apple sign-in.
+  root.dataset.shell = 'auth';
 
   const post = m => webkit.messageHandlers.shell.postMessage(JSON.stringify(m));
   const ref = el => {
@@ -371,6 +371,8 @@ globalThis.shell = (() => {
 
   // The page's taps are played by the phone, so it skips its browser tricks. detail is the strength in ms.
   addEventListener('buzz', e => { e.preventDefault(); post({ buzz: e.detail || 10 }); });
+  // Google and Apple sign-in run in the phone's own sheets. Taking the event tells the page to wait for `signedin`.
+  addEventListener('signin', e => { e.preventDefault(); post({ ask: JSON.parse(e.detail) }); });
 
   // The page makes room for the keyboard, and its messages slide with it.
   const lift = k => {
@@ -394,6 +396,7 @@ globalThis.shell = (() => {
   });
 
   return {
+    signed: r => dispatchEvent(new CustomEvent('signedin', { detail: JSON.stringify(r) })),
     go: p => {
       const find = (list, f) => [...document.querySelectorAll(list)].find(b => f(b.dataset)), app = find('#rail [data-act="app"]', d => d.a === p.app);
       if (app && !app.matches('.sel')) app.click();

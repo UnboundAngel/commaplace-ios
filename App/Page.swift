@@ -1,11 +1,16 @@
+import Network
 import SwiftUI
 import WebKit
 
 /// What bridge.js last saw on the page.
 struct PageState: Decodable {
+    /// The app and channel on the screen.
+    struct Place: Codable { let app, act, ch: String }
+
     var layers: [Layer.State] = []
     var sheet: [Block]?
     var ready = false
+    var place: Place?
 }
 
 @MainActor
@@ -24,12 +29,22 @@ final class Page: NSObject, ObservableObject {
     @Published private(set) var pics: [String: UIImage] = [:]
     @Published private(set) var failed = false
     @Published private(set) var painted = false
+    /// Loads that broke since the page was last there.
+    @Published private(set) var tries = 0
+    @Published private(set) var online = true
     /// Bottom to top. The numbers are the widths bridge.js gives their markers.
     private lazy var layers = [Layer("side", 20011, page: self), Layer("chat", 20012, page: self), Layer("thr", 20013, page: self)]
     private var hosting = false
     /// The layer whose message box is above the keyboard.
     private var typing: String?
     private var opened = Date()
+    /// The system threw the page away while the app was not in use.
+    private var lost = false
+    /// Where to return once a page that was thrown away is there again.
+    private var back: PageState.Place?
+    private var returning = false
+    private let net = NWPathMonitor()
+    private lazy var signIn = SignIn { [weak self] in self?.view.window }
     var prefs = Prefs() { didSet { if prefs != oldValue { sendPrefs() } } }
 
     lazy var view: WKWebView = {
@@ -63,12 +78,48 @@ final class Page: NSObject, ObservableObject {
         return v
     }()
 
+    override init() {
+        super.init()
+        net.pathUpdateHandler = { [weak self] path in
+            let up = path.status == .satisfied
+            Task { @MainActor in self?.network(up) }
+        }
+        net.start(queue: .main)
+    }
+
+    private func network(_ up: Bool) {
+        guard up != online else { return }
+        online = up
+        if up, failed { load() }
+    }
+
     func load() {
         failed = false
         painted = false
-        opened = Date()
-        view.load(URLRequest(url: Self.home))
+        lost = false
+        tries = 0
+        open(Self.home)
     }
+
+    private func open(_ url: URL) {
+        opened = Date()
+        view.load(URLRequest(url: url, timeoutInterval: 25))
+    }
+
+    /// A slow or broken start is tried again a few times before anyone is told about it.
+    private func retry(_ url: URL?) {
+        guard tries < (online ? 4 : 1) else { failed = true; return }
+        tries += 1
+        let run = opened, wait = pow(2, Double(tries - 1))
+        let to = url.flatMap { $0.host() == Self.home.host() ? $0 : nil } ?? Self.home
+        Task {
+            try? await Task.sleep(for: .seconds(wait))
+            if run == opened, !failed { open(to) }
+        }
+    }
+
+    /// The app came back to the front.
+    func woke() { if lost || failed { load() } }
 
     func tap(_ id: Int) { run("shell.tap(\(id))") }
 
@@ -125,13 +176,23 @@ final class Page: NSObject, ObservableObject {
             if !l.attached { host() }
         }
         state = s
-        if s.ready { paint("page") }
+        guard s.ready, !painted else { return }
+        guard let p = back else { return paint("page") }
+        back = nil
+        run("shell.go(\(Self.json(p)))")
+        // Long enough for the page to get there behind the launch view.
+        returning = true
+        Task {
+            try? await Task.sleep(for: .seconds(0.5))
+            returning = false
+            paint("return")
+        }
     }
 
     private func clock(_ what: String) { NSLog("shell %@ after %.1fs", what, Date().timeIntervalSince(opened)) }
 
     private func paint(_ by: String) {
-        guard !painted else { return }
+        guard !painted, !returning else { return }
         painted = true
         clock("painted by " + by)
     }
@@ -167,13 +228,14 @@ struct PageView: UIViewRepresentable {
 extension Page: WKScriptMessageHandler {
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         struct Focus: Decodable { let id: String, on: Bool }
-        struct Message: Decodable { let state: PageState?, pics: [String: Data]?, focus: Focus?, buzz: Double? }
+        struct Message: Decodable { let state: PageState?, pics: [String: Data]?, focus: Focus?, buzz: Double?, ask: SignIn.Ask? }
         guard let s = m.body as? String else { return }
         do {
             let m = try JSONDecoder().decode(Message.self, from: Data(s.utf8))
             for (k, d) in m.pics ?? [:] { pics[k] = UIImage(data: d) }
             if let f = m.focus { layers.first { $0.id == f.id }?.focus = f.on }
             if let s = m.state { show(s) }
+            if let ask = m.ask { signIn.start(ask) { [weak self] in self?.run("shell.signed(\(Self.json($0)))") } }
             if let ms = m.buzz { UIImpactFeedbackGenerator(style: ms >= 12 ? .medium : .light).impactOccurred() }
         } catch { NSLog("shell message failed: %@", "\(error)") }
     }
@@ -184,6 +246,13 @@ extension Page: WKNavigationDelegate, WKUIDelegate {
         guard let url = a.request.url, a.targetFrame?.isMainFrame != false, url.host() != Self.home.host(),
               ["http", "https", "mailto"].contains(url.scheme) else { return .allow }
         await UIApplication.shared.open(url)
+        return .cancel
+    }
+
+    func webView(_ v: WKWebView, decidePolicyFor r: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        guard r.isForMainFrame, let h = r.response as? HTTPURLResponse, h.statusCode >= 500 else { return .allow }
+        // Turned away, it leaves the page that is already there.
+        if !painted { retry(h.url) }
         return .cancel
     }
 
@@ -202,16 +271,30 @@ extension Page: WKNavigationDelegate, WKUIDelegate {
     }
     func webView(_ v: WKWebView, didFinish n: WKNavigation!) {
         clock("loaded")
+        tries = 0
         sendPrefs()
         // A page the bridge cannot read still has to come out from behind the launch view.
+        let run = opened
         Task {
             try? await Task.sleep(for: .seconds(4))
-            paint("fallback")
+            if run == opened { paint("fallback") }
         }
     }
-    func webView(_ v: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
-        NSLog("shell load failed: %@", e.localizedDescription)
-        if (e as NSError).code != NSURLErrorCancelled { failed = true }
+    func webView(_ v: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { broke(e, arrived: false) }
+    func webView(_ v: WKWebView, didFail n: WKNavigation!, withError e: Error) { broke(e, arrived: true) }
+
+    /// Only the network counts: WebKit reports a link opened outside the app as a failed load too. A load that never arrived
+    /// leaves the old page as it was, so once there is one it stays.
+    private func broke(_ e: Error, arrived: Bool) {
+        let n = e as NSError
+        NSLog("shell load failed: %@ %d %@", n.domain, n.code, n.localizedDescription)
+        guard arrived || !painted, n.domain == NSURLErrorDomain, n.code != NSURLErrorCancelled else { return }
+        painted = false
+        retry(n.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
     }
-    func webViewWebContentProcessDidTerminate(_ v: WKWebView) { load() }
+
+    func webViewWebContentProcessDidTerminate(_ v: WKWebView) {
+        back = state.place ?? back
+        if UIApplication.shared.applicationState != .active { lost = true } else if painted { load() } else { retry(nil) }
+    }
 }

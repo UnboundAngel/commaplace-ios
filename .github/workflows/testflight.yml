@@ -16,6 +16,9 @@ jobs:
       # Signing waits for the export: signing the archive needs a registered device and makes a new certificate every run.
       - name: Archive
         run: xcodebuild archive -project Commaplace.xcodeproj -scheme Commaplace -destination "generic/platform=iOS" -archivePath app.xcarchive CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO -quiet
+      # The export copies its entitlements from the app's signature, and an unsigned app has none, so Sign in with Apple would be lost.
+      - name: Attach the entitlements
+        run: codesign --force --sign - --entitlements App/Commaplace.entitlements --generate-entitlement-der app.xcarchive/Products/Applications/Commaplace.app
       - name: Sign and upload
         env:
           KEY: ${{ secrets.ASC_KEY_P8 }}
@@ -25,8 +28,20 @@ jobs:
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/key.p8"
           plutil -create xml1 export.plist
           plutil -insert method -string app-store-connect export.plist
-          plutil -insert destination -string upload export.plist
+          plutil -insert destination -string export export.plist
           plutil -insert teamID -string MT3JVC39FW export.plist
-          xcodebuild -exportArchive -archivePath app.xcarchive -exportPath export -exportOptionsPlist export.plist \
-            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/key.p8" \
-            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
+          export_app() {
+            xcodebuild -exportArchive -archivePath app.xcarchive -exportPath "$1" -exportOptionsPlist export.plist \
+              -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/key.p8" \
+              -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
+          }
+          # Signed once to look inside, then again to upload.
+          export_app signed
+          unzip -q signed/*.ipa -d ipa
+          codesign -d --entitlements - --xml ipa/Payload/Commaplace.app > signed.plist
+          if ! grep -q com.apple.developer.applesignin signed.plist; then
+            echo "::error::The signed app has no Sign in with Apple. Turn it on for app.ruforge.commaplace in the Apple Developer account, then run this again."
+            exit 1
+          fi
+          plutil -replace destination -string upload export.plist
+          export_app uploaded
