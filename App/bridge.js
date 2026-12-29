@@ -1,5 +1,6 @@
 // Tells the shell what the page shows (floating buttons, composer, open drawer) so it can draw them natively, and
 // passes taps, typing and the device's settings back. Anything it does not recognise keeps the page's own look.
+// A web deploy ships this file to installed apps, older ones too: check `SHELL` before relying on anything newer than 1.
 globalThis.shell = (() => {
   // The page's sliding layers and the buttons on each. Each gets a marker, which WebKit backs with a real scroll view: the
   // shell puts its glass in there, so the page's own swipes, slides and scrolling carry it.

@@ -43,6 +43,8 @@ final class Page: NSObject, ObservableObject {
     /// Where to return once a page that was thrown away is there again.
     private var back: PageState.Place?
     private var returning = false
+    /// A bridge from outside the app, until the page has been ready under it.
+    private var trial: String?
     private let net = NWPathMonitor()
     private lazy var signIn = SignIn { [weak self] in self?.view.window }
     var prefs = Prefs() { didSet { if prefs != oldValue { sendPrefs() } } }
@@ -52,13 +54,6 @@ final class Page: NSObject, ObservableObject {
         c.limitsNavigationsToAppBoundDomains = true
         c.allowsInlineMediaPlayback = true
         c.userContentController.add(self, contentWorld: Self.world, name: "shell")
-        #if DEBUG
-        if let js = ProcessInfo.processInfo.environment["SEED_JS"] {
-            c.userContentController.addUserScript(.init(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        }
-        #endif
-        let js = try! String(contentsOf: Bundle.main.url(forResource: "bridge", withExtension: "js")!, encoding: .utf8)
-        c.userContentController.addUserScript(.init(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
 
         let v = BareWebView(frame: .zero, configuration: c)
         v.glass = { [weak self, unowned v] p, e in
@@ -91,6 +86,30 @@ final class Page: NSObject, ObservableObject {
         guard up != online else { return }
         online = up
         if up, failed { load() }
+    }
+
+    /// At launch: the bridge has to be in place before the first load.
+    func start() {
+        Task {
+            trial = await BridgeScript.latest()
+            NSLog("shell bridge %@", trial == nil ? "bundled" : "from the site")
+            inject(trial ?? BridgeScript.bundled)
+            load()
+        }
+    }
+
+    /// For the loads from here on.
+    private func inject(_ bridge: String) {
+        let c = view.configuration.userContentController
+        c.removeAllUserScripts()
+        #if DEBUG
+        if let js = ProcessInfo.processInfo.environment["SEED_JS"] {
+            c.addUserScript(.init(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        #endif
+        for js in ["globalThis.SHELL=\(BridgeScript.shell)", bridge] {
+            c.addUserScript(.init(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
+        }
     }
 
     func load() {
@@ -176,6 +195,10 @@ final class Page: NSObject, ObservableObject {
             if !l.attached { host() }
         }
         state = s
+        if s.ready, let js = trial {
+            try? js.write(to: BridgeScript.cache, atomically: true, encoding: .utf8)
+            trial = nil
+        }
         guard s.ready, !painted else { return }
         guard let p = back else { return paint("page") }
         back = nil
@@ -219,7 +242,7 @@ struct PageView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         // Publishing a change while SwiftUI is still building the view is not allowed.
-        DispatchQueue.main.async { page.load() }
+        DispatchQueue.main.async { page.start() }
         return page.view
     }
     func updateUIView(_ view: WKWebView, context: Context) {}
@@ -277,7 +300,14 @@ extension Page: WKNavigationDelegate, WKUIDelegate {
         let run = opened
         Task {
             try? await Task.sleep(for: .seconds(4))
-            if run == opened { paint("fallback") }
+            guard run == opened else { return }
+            // A bridge from outside that cannot get the page ready gives way to the app's own.
+            guard trial != nil, UIApplication.shared.applicationState == .active else { return paint("fallback") }
+            clock("bridge dropped")
+            trial = nil
+            try? FileManager.default.removeItem(at: BridgeScript.cache)
+            inject(BridgeScript.bundled)
+            open(Self.home)
         }
     }
     func webView(_ v: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { broke(e, arrived: false) }
