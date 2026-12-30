@@ -1,0 +1,21 @@
+name: Feedback
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      # tools/feedback.pub.pem is the public half; only its owner can read the artifact.
+      - run: node tools/feedback.mjs
+        env:
+          KEY: ${{ secrets.ASC_KEY_P8 }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: feedback
+          path: feedback.bin
+          retention-days: 1
